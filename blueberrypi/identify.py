@@ -33,16 +33,25 @@ _ICON_LABELS = {
 }
 
 
+UNCONFIRMED_SUFFIX = " (unconfirmed)"
+
+
 def manufacturer(record: DeviceRecord, oui: Optional[OuiTable] = None) -> Optional[str]:
-    """Best guess at who made the device, or None if nothing is known."""
-    if not record.is_private_address:
-        org = (oui or default_table()).lookup(record.address)
-        if org:
-            return org
-    if record.manufacturer_data:
-        company = min(record.manufacturer_data)
-        return f"Company 0x{company:04X}"
-    return None
+    """Best guess at who made the device, or None if nothing is known.
+
+    When the address type is unknown and the address may be random (common on Windows
+    and macOS), the advertised company ID is preferred, and an OUI match is marked as
+    unconfirmed rather than presented as fact.
+    """
+    company = f"Company 0x{min(record.manufacturer_data):04X}" if record.manufacturer_data else None
+    if record.is_private_address:
+        return company
+    org = (oui or default_table()).lookup(record.address)
+    if record.address_type_unknown_maybe_random:
+        if company:
+            return company
+        return org + UNCONFIRMED_SUFFIX if org else None
+    return org or company
 
 
 def device_type(record: DeviceRecord) -> Optional[str]:

@@ -44,6 +44,8 @@ blueberrypi live                     # live view until CTRL+C, logged
 blueberrypi live -t 300 --sort last  # live view for 5 minutes, most recently heard first
 blueberrypi scan -t 60               # scan for a minute, print each new device and a summary
 blueberrypi sessions                 # list logged sessions
+blueberrypi sessions --delete 3 4    # permanently delete sessions 3 and 4
+blueberrypi sessions --older-than 30 # permanently delete sessions started over 30 days ago
 blueberrypi export                   # last session as CSV on standard output
 blueberrypi export -s 3 -f json --sightings -o session3.json
 ```
@@ -69,7 +71,7 @@ blueberrypi export -s 3 -f json --sightings -o session3.json
 | Address | Bluetooth address. Many BLE devices use *random* addresses that change over time. |
 | Name | Advertised device name, if any. |
 | Type | Device type reported by BlueZ (phone, headset, keyboard…). |
-| Manufacturer | From the address's IEEE OUI, or from the BLE company ID (`Company 0x004C`) when the address is random. Company names come in a later version. |
+| Manufacturer | From the address's IEEE OUI, or from the BLE company ID (`Company 0x004C`) when the address is random. On Windows and macOS the address type isn't reported, so an OUI match on an address that may be random is shown as `(unconfirmed)`. Company names come in a later version. |
 | Link | `classic`, `le`, `dual`, or `unknown`. |
 | RSSI / Avg | Latest and average signal strength in dBm. Closer to 0 means closer to the device. |
 | Seen | Number of advertisements or updates received. |
@@ -96,6 +98,19 @@ boot).
 
 `export` writes one CSV row per device, or a JSON document. Add `--sightings` to include the signal-strength
 history in JSON.
+
+## Privacy and responsible use
+
+BlueberryPi only listens to what nearby devices broadcast publicly; it doesn't connect to them. Still, a log of
+addresses, names and signal strengths over time can show when specific people (their phones, watches, earbuds)
+were nearby, and device names often contain people's names ("Alex's AirPods").
+
+- Log only what you need: use `--no-log` for a quick look, and delete old sessions with
+  `blueberrypi sessions --older-than DAYS` or `--delete ID`. Deleting also compacts the file, so removed
+  addresses don't linger in it.
+- Keep the log private. It is a plain SQLite file; anyone who can read it can read every session.
+- Be careful sharing exports, and check local law before logging in places you don't control. Recording
+  identifiers of other people's devices may count as personal data (for example under the GDPR).
 
 ## Development
 

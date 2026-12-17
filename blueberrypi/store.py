@@ -189,6 +189,31 @@ class SessionStore:
         )
 
     # -- reading -----------------------------------------------------------
+    # -- deleting ------------------------------------------------------------
+    def delete_sessions(self, session_ids: Iterable[int]) -> List[int]:
+        """Delete sessions with their devices and sightings. Returns the ids that existed."""
+        deleted = []
+        for session_id in sorted(set(session_ids)):
+            cur = self._conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+            if cur.rowcount:
+                deleted.append(session_id)
+        self._conn.commit()
+        return deleted
+
+    def sessions_started_before(self, ts: float) -> List[int]:
+        rows = self._conn.execute("SELECT id FROM sessions WHERE started_at < ? ORDER BY id", (ts,)).fetchall()
+        return [row["id"] for row in rows]
+
+    def compact(self) -> None:
+        """Rewrite the file so deleted rows (device addresses) don't linger in free pages.
+
+        In WAL mode, old copies of pages can also sit in the -wal file until a checkpoint,
+        so the log is checkpointed into the main file and truncated afterwards.
+        """
+        self._conn.commit()
+        self._conn.execute("VACUUM")
+        self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
     def list_sessions(self) -> List[Dict[str, Any]]:
         rows = self._conn.execute(
             "SELECT s.*, (SELECT COUNT(*) FROM devices d WHERE d.session_id = s.id) AS device_count "

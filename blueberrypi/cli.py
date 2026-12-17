@@ -86,7 +86,12 @@ def build_parser() -> argparse.ArgumentParser:
                       help="How long to scan (default: 30)")
     scan.add_argument("--no-art", action="store_true", help="Skip the ASCII art")
 
-    sub.add_parser("sessions", parents=[db_opts], help="List logged scan sessions")
+    sessions = sub.add_parser("sessions", parents=[db_opts], help="List or delete logged scan sessions")
+    remove = sessions.add_mutually_exclusive_group()
+    remove.add_argument("--delete", type=_positive_int, nargs="+", metavar="ID",
+                        help="Permanently delete these sessions and everything logged in them")
+    remove.add_argument("--older-than", type=_positive_float, metavar="DAYS",
+                        help="Permanently delete sessions started more than DAYS days ago")
 
     exp = sub.add_parser("export", parents=[db_opts], help="Export a logged session to CSV or JSON")
     exp.add_argument("-s", "--session", default="last", help="Session id, or 'last' (default)")
@@ -248,6 +253,8 @@ def cmd_sessions(args: argparse.Namespace, console: Console) -> int:
     if store is None:
         return 1
     with store:
+        if args.delete or args.older_than is not None:
+            return _delete_sessions(args, console, store)
         sessions = store.list_sessions()
     if not sessions:
         console.print("No sessions logged yet.")
@@ -262,6 +269,23 @@ def cmd_sessions(args: argparse.Namespace, console: Console) -> int:
                       safe_text(s["command"] or "-"), safe_text(s["adapter"] or "default"))
     console.print(table)
     return 0
+
+
+def _delete_sessions(args: argparse.Namespace, console: Console, store: SessionStore) -> int:
+    if args.older_than is not None:
+        targets = store.sessions_started_before(time.time() - args.older_than * 86400)
+    else:
+        targets = args.delete
+    deleted = store.delete_sessions(targets)
+    missing = sorted(set(targets) - set(deleted))
+    if missing:
+        console.print(f"No such session: {', '.join(map(str, missing))}")
+    if deleted:
+        store.compact()
+        console.print(f"Deleted {len(deleted)} session(s): {', '.join(map(str, deleted))}")
+    elif not missing:
+        console.print("No sessions to delete.")
+    return 1 if missing and not deleted else 0
 
 
 def cmd_export(args: argparse.Namespace, console: Console) -> int:

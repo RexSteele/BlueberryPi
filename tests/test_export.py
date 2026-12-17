@@ -42,7 +42,7 @@ def test_device_dict():
     assert d["seen_count"] == 2
 
     t = export.device_dict(tag, OUI)
-    assert t["manufacturer"] == "Company 0x004C"
+    assert t["manufacturer"] == "Apple, Inc."
     assert t["appearance"] == "0x0200"
     assert t["transport"] == "le"
     assert t["manufacturer_data"] == {"0x004C": "1219"}
@@ -63,6 +63,32 @@ def test_write_csv():
     assert rows[0]["paired"] == ""
     assert rows[1]["manufacturer_data"] == "0x004C=1219"
     assert rows[1]["name"] == ""
+
+
+def test_decoded_fields():
+    headset, tag = sample_records()
+    d = export.device_dict(headset, OUI)
+    assert d["class_of_device"] == "Audio/Video / Headset"
+    assert d["device_services"] == ["Rendering", "Audio"]
+    assert d["services"] == ["Audio Sink", "A/V Remote Control"]
+    assert d["appearance_name"] is None
+    assert d["companies"] == []
+
+    t = export.device_dict(tag, OUI)
+    assert t["class_of_device"] is None
+    assert t["appearance_name"] == "Tag"
+    assert t["companies"] == ["Apple, Inc."]
+    assert t["services"] == ["Samsung Electronics Co., Ltd. service"]   # 0xFD5A is a member UUID
+
+
+def test_decoded_fields_in_csv():
+    out = io.StringIO()
+    export.write_csv(sample_records(), out, OUI)
+    rows = list(csv.DictReader(io.StringIO(out.getvalue())))
+    assert export.CSV_COLUMNS[-5:] == ["class_of_device", "device_services", "appearance_name", "services", "companies"]
+    assert rows[0]["class_of_device"] == "Audio/Video / Headset"
+    assert rows[0]["services"] == "Audio Sink;A/V Remote Control"
+    assert rows[1]["companies"] == "Apple, Inc."
 
 
 def test_write_csv_empty():

@@ -44,7 +44,7 @@ def test_scan_logs_session(console, db):
 
     out = console_text(console)
     assert "FOUND: 00:D0:EF:00:00:01 - Slot Machine - Computer - IGT" in out
-    assert "FOUND: 5A:00:00:00:00:02 - (no name) - Company 0x004C" in out
+    assert "FOUND: 5A:00:00:00:00:02 - (no name) - Apple, Inc." in out
     assert "2 devices found." in out
     assert "Logged as session 1" in out
 

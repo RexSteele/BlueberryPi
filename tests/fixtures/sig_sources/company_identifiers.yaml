@@ -1,0 +1,10 @@
+# Test fixture in the format of the Bluetooth SIG company identifiers list.
+company_identifiers:
+  - value: 0x00E0
+    name: 'Google'
+  - value: 0x0075
+    name: 'Samsung Electronics Co. Ltd.'
+  - value: 0x004C
+    name: 'Apple, Inc.'
+  - value: 0x0006
+    name: 'Microsoft'

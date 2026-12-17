@@ -1,0 +1,4 @@
+# Test fixture in the format of the Bluetooth SIG SDO UUID list.
+uuids:
+ - uuid: 0xFFF6
+   name: Matter Profile ID

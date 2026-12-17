@@ -6,11 +6,16 @@ import os
 import re
 from typing import Dict, Optional
 
-DEFAULT_OUI_CSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "manufacturerOUI.csv")
+from blueberrypi.tables import OUI_TABLE_FILE, default_tables_dir
 
-# Assignments are 6 hex digits. Some rows in the bundled CSV were damaged by a spreadsheet
-# (leading zeros stripped, or turned into scientific notation like "1E+05").
-# Short hex values are zero-padded back to 6 digits; anything else is skipped.
+# A copy of the IEEE registry ships with the package; `blueberrypi update-tables` writes a
+# fresher one to the tables directory, which is preferred when present.
+DEFAULT_OUI_CSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", OUI_TABLE_FILE)
+
+# Assignments are 6 hex digits. The tables are built from the IEEE registry by
+# blueberrypi.tables; for older or hand-edited CSVs (where a spreadsheet may have
+# stripped leading zeros), short hex values are zero-padded back to 6 digits and anything
+# else is skipped.
 _ASSIGNMENT_RE = re.compile(r"^[0-9A-F]{1,6}$")
 _NON_HEX_RE = re.compile(r"[^0-9A-Fa-f]")
 
@@ -60,9 +65,21 @@ class OuiTable:
 _default: Optional[OuiTable] = None
 
 
+def default_csv_path() -> str:
+    """The updated table in the tables directory if there is one, else the bundled copy."""
+    updated = os.path.join(default_tables_dir(), OUI_TABLE_FILE)
+    return updated if os.path.isfile(updated) else DEFAULT_OUI_CSV
+
+
 def default_table() -> OuiTable:
-    """The bundled OUI table, loaded once on first use."""
+    """The OUI table, loaded once on first use."""
     global _default
     if _default is None:
-        _default = OuiTable.load()
+        _default = OuiTable.load(default_csv_path())
     return _default
+
+
+def reset_default() -> None:
+    """Forget the loaded table, so the next lookup reloads it (after update-tables)."""
+    global _default
+    _default = None

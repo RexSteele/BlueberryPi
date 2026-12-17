@@ -73,7 +73,7 @@ def test_device_table_stays_readable_at_80_columns():
     assert len(row) == 1, "each device should stay on one line"
     assert "A Very" in row[0]
     assert "Headset" in row[0]
-    assert "Company" in row[0]
+    assert "Apple" in row[0]
     assert "-40" in row[0]
 
 

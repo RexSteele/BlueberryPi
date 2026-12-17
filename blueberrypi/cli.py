@@ -1,4 +1,4 @@
-"""Command-line interface: blueberrypi live | scan | sessions | export."""
+"""Command-line interface: blueberrypi live | scan | sessions | export | update-tables."""
 from __future__ import annotations
 
 import argparse
@@ -14,7 +14,7 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
-from blueberrypi import __version__, art, export, identify, scanner
+from blueberrypi import __version__, art, assigned, export, identify, oui, scanner, tables
 from blueberrypi.clock import ClockWatch, implausible_clock_warning
 from blueberrypi.live import SORT_KEYS, device_table, format_age, live_view
 from blueberrypi.models import DeviceRecord
@@ -114,7 +114,24 @@ def build_parser() -> argparse.ArgumentParser:
     exp.add_argument("-o", "--output", default="-", help="Output file (default: standard output)")
     exp.add_argument("--sightings", action="store_true",
                      help="JSON only: include every logged signal-strength sample")
+
+    upd = sub.add_parser("update-tables",
+                         help="Download the Bluetooth SIG and IEEE lists used to name companies, device types "
+                              "and services (run once after installing)")
+    upd.add_argument("--dir", default=None, metavar="DIR",
+                     help=f"Where to keep the tables (default: {tables.default_tables_dir()}; "
+                          "override with $BLUEBERRYPI_TABLES)")
+    upd.add_argument("--from-dir", metavar="DIR",
+                     help="Build from lists already downloaded to DIR instead of downloading")
     return parser
+
+
+TABLES_HINT = ("The Bluetooth SIG tables aren't installed, so company names, device types and service names "
+               "are limited. Run 'blueberrypi update-tables' once to download them.")
+
+
+def _tables_hint() -> Optional[str]:
+    return None if tables.sig_tables_installed() else TABLES_HINT
 
 
 def _record_session(
@@ -214,11 +231,12 @@ def cmd_live(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int
     logging_to = None if args.no_log else args.db
     clock_warning = implausible_clock_warning()
     clock_watch = ClockWatch()
+    startup_warnings = [w for w in (clock_warning, _tables_hint()) if w]
 
     with Live(console=console, auto_refresh=False) as live:
         def make_tick(session: ScanSession) -> Callable[[], None]:
             def tick() -> None:
-                warnings = ([clock_warning] if clock_warning else []) + _session_warnings(session, clock_watch)
+                warnings = startup_warnings + _session_warnings(session, clock_watch)
                 view = live_view(session.devices.values(), time.time(), time.monotonic() - started,
                                  args.stale, args.sort, logging_to=logging_to, width=console.width,
                                  height=console.height, seen=session.unique_devices, warnings=warnings)
@@ -229,16 +247,16 @@ def cmd_live(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int
 
     if not console.is_terminal:
         console.line()  # Live leaves the cursor at the end of the last row when output is redirected
-    if clock_warning:
-        _warn(console, clock_warning)
+    for warning in startup_warnings:
+        _warn(console, warning)
     return _report_end(console, args, session, session_id, error, clock_watch)
 
 
 def cmd_scan(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int:
     show_art(console, args.art)
-    clock_warning = implausible_clock_warning()
-    if clock_warning:
-        _warn(console, clock_warning)
+    for warning in (implausible_clock_warning(), _tables_hint()):
+        if warning:
+            _warn(console, warning)
     clock_watch = ClockWatch()
     console.print(f"Scanning for {args.time:g} seconds (CTRL+C to stop early)...")
 
@@ -331,6 +349,31 @@ def cmd_export(args: argparse.Namespace, console: Console) -> int:
     return 0
 
 
+def cmd_update_tables(args: argparse.Namespace, console: Console) -> int:
+    out_dir = args.dir or tables.default_tables_dir()
+    if args.from_dir is None:
+        console.print("Downloading the Bluetooth SIG assigned numbers and the IEEE OUI registry...")
+
+    def log(message: str) -> None:
+        console.print(safe_text(message), highlight=False)
+
+    try:
+        counts = tables.update(out_dir, args.from_dir, log=log)
+    except OSError as exc:  # network errors (URLError is an OSError), missing files, permissions
+        _error(console, f"couldn't build the tables: {exc}. Nothing was changed.")
+        return 1
+    except (ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
+        _error(console, f"a downloaded list wasn't in the expected format ({exc!r}). Nothing was changed.")
+        return 1
+    assigned.reset_default()
+    oui.reset_default()
+    console.print(safe_text(
+        f"Saved to {out_dir}: {counts['companies']:,} companies, {counts['uuid16']:,} UUIDs, "
+        f"{counts['appearance']:,} appearance values, {counts['cod_major']} device classes, "
+        f"{counts['oui']:,} OUI prefixes."))
+    return 0
+
+
 def main(argv: Optional[List[str]] = None, console: Optional[Console] = None,
          scan_fn: ScanFn = scanner.scan) -> int:
     args = build_parser().parse_args(argv)
@@ -348,6 +391,8 @@ def main(argv: Optional[List[str]] = None, console: Optional[Console] = None,
         return cmd_sessions(args, console)
     if args.command == "export":
         return cmd_export(args, console)
+    if args.command == "update-tables":
+        return cmd_update_tables(args, console)
     raise AssertionError(f"unhandled command {args.command}")  # pragma: no cover
 
 

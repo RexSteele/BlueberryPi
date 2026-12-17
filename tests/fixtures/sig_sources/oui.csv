@@ -1,0 +1,4 @@
+Registry,Assignment,Organization Name,Organization Address
+MA-L,F0D1A9,"Apple, Inc.",Cupertino CA US
+MA-L,BADROW,Not hex,x
+MA-M,AABBCC,Not an MA-L entry,x

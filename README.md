@@ -33,9 +33,12 @@ cd BlueberryPi
 python3 -m venv .venv
 . .venv/bin/activate
 pip install -e .
+blueberrypi update-tables
 ```
 
 This installs the `blueberrypi` command into the virtual environment. `python -m blueberrypi` works too.
+`update-tables` downloads the lists used to name companies, device types and services (see
+[Identification tables](#identification-tables)). It needs an internet connection once; scanning never does.
 
 ## Usage
 
@@ -48,6 +51,7 @@ blueberrypi sessions --delete 3 4    # permanently delete sessions 3 and 4
 blueberrypi sessions --older-than 30 # permanently delete sessions started over 30 days ago
 blueberrypi export                   # last session as CSV on standard output
 blueberrypi export -s 3 -f json --sightings -o session3.json
+blueberrypi update-tables            # download or refresh the identification tables
 ```
 
 ### Options for `live` and `scan`
@@ -70,8 +74,8 @@ blueberrypi export -s 3 -f json --sightings -o session3.json
 | --- | --- |
 | Address | Bluetooth address. Many BLE devices use *random* addresses that change over time. |
 | Name | Advertised device name, if any. |
-| Type | Device type reported by BlueZ (phone, headset, keyboard…). |
-| Manufacturer | From the address's IEEE OUI, or from the BLE company ID (`Company 0x004C`) when the address is random. On Windows and macOS the address type isn't reported, so an OUI match on an address that may be random is shown as `(unconfirmed)`. Company names come in a later version. |
+| Type | Decoded from the classic Class of Device (`Smartphone`, `Headset`), else the BLE Appearance (`Smartwatch`, `Earbud`), else BlueZ's icon. Windows and macOS usually report neither, so this is mostly empty there. |
+| Manufacturer | From the address's IEEE OUI, or from the advertised Bluetooth company ID (`Apple, Inc.`) or the company a member service UUID is registered to (`Google LLC` for Fast Pair) when the address is random. Unlisted IDs show as `Company 0x1234`. On Windows and macOS the address type isn't reported, so an OUI match on an address that may be random is shown as `(unconfirmed)`. |
 | Link | `classic`, `le`, `dual`, or `unknown`. |
 | RSSI / Avg | Latest and average signal strength in dBm. Closer to 0 means closer to the device. |
 | Seen | Number of advertisements or updates received. |
@@ -97,7 +101,27 @@ clock is obviously wrong at startup, or if it jumps during a session (for exampl
 boot).
 
 `export` writes one CSV row per device, or a JSON document. Add `--sightings` to include the signal-strength
-history in JSON.
+history in JSON. Besides the raw values, exports include decoded fields: `class_of_device` (`Phone / Smartphone`),
+`device_services` (the Class of Device service bits, e.g. `Telephony`, `Audio`), `appearance_name`, `services`
+(names of advertised 16-bit services and profiles, e.g. `Battery`, `Audio Sink`) and `companies` (names of the
+company IDs in the manufacturer data).
+
+## Identification tables
+
+Names come from the Bluetooth SIG assigned numbers (company IDs, 16-bit service, profile and member UUIDs,
+appearance values, Class of Device) and the IEEE OUI registry. The SIG lists are published by Bluetooth SIG, Inc.
+as its proprietary documents, so BlueberryPi doesn't redistribute them: `blueberrypi update-tables` downloads them
+to your machine, keeps only identifiers and names, and writes the tables to `~/.local/share/blueberrypi/tables`
+(override with `--dir` or `$BLUEBERRYPI_TABLES`), with a `SOURCES.md` recording sources, date and counts.
+
+- Run it again any time to refresh. If a download or a list's format is wrong, the existing tables are left as
+  they were.
+- `--from-dir DIR` builds from lists you've already downloaded, for machines without internet access. It expects
+  the file names listed in `blueberrypi/tables.py`.
+- Until it has run, scans still work: company IDs show as `Company 0x004C`, device types come only from BlueZ's
+  icon, and a warning says how to fix it.
+- A copy of the public IEEE OUI list ships with the package, so address-based manufacturer lookups work
+  out of the box; `update-tables` replaces it with a fresh one.
 
 ## Privacy and responsible use
 
@@ -130,7 +154,9 @@ Code layout (`blueberrypi/`):
 | `models.py` | `Observation` and `DeviceRecord` (merging many observations of one device) |
 | `session.py` | A running session: in-memory records, throttled logging, periodic flushes |
 | `store.py` | SQLite schema, reading and writing |
-| `identify.py`, `oui.py` | Manufacturer and device-type lookups |
+| `identify.py` | Manufacturer, device type and service names for a device |
+| `assigned.py`, `oui.py` | Bluetooth SIG and IEEE OUI lookups; Class of Device and Appearance decoding |
+| `tables.py` | `update-tables`: downloads and validates the official lists and builds the lookup tables |
 | `live.py` | Rich tables for the live view and summaries |
 | `export.py` | CSV / JSON export |
 | `cli.py` | The `blueberrypi` command |
@@ -138,9 +164,8 @@ Code layout (`blueberrypi/`):
 ## Roadmap
 
 1. ~~Classic + BLE scanner, SQLite logging, live terminal view~~
-2. Identification tables: Bluetooth SIG company IDs, service UUIDs, appearance and Class of Device decoding, and
-   a fresh IEEE OUI list. The bundled `manufacturerOUI.csv` has rows damaged by a spreadsheet program; the
-   lookup repairs stripped leading zeros and skips the rest.
+2. ~~Identification tables: Bluetooth SIG company IDs, service UUIDs, appearance and Class of Device decoding, and
+   a fresh IEEE OUI list~~
 3. Opt-in `--probe`: connect to devices to read model/firmware and classic SDP services
 4. Web view of the live session
 

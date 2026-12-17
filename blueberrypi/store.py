@@ -4,12 +4,13 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
 from blueberrypi import __version__
 from blueberrypi.models import DeviceRecord
 
 SCHEMA_VERSION = 1
+BUSY_TIMEOUT_SECONDS = 1.0
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -112,13 +113,21 @@ def record_from_row(row: sqlite3.Row) -> DeviceRecord:
 class SessionStore:
     """Thin wrapper around the SQLite database. Not thread-safe; use from one thread."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, busy_timeout: float = BUSY_TIMEOUT_SECONDS):
         self.path = path
         if path != ":memory:":
             directory = os.path.dirname(os.path.abspath(path))
             os.makedirs(directory, exist_ok=True)
-        self._conn = sqlite3.connect(path)
+        # A short busy timeout: writes happen on the event loop, so waiting long for a lock
+        # held by another process would freeze scanning. Callers handle sqlite3.Error instead.
+        self._conn = sqlite3.connect(path, timeout=busy_timeout)
         self._conn.row_factory = sqlite3.Row
+        if path != ":memory:":
+            # WAL: commits append to a log instead of rewriting pages, so they are cheaper and
+            # gentler on SD cards, and readers (sessions/export) never block the scanner.
+            # synchronous=NORMAL is crash-safe in WAL mode; a power cut loses at most the last commit.
+            self._conn.execute("PRAGMA journal_mode = WAL")
+            self._conn.execute("PRAGMA synchronous = NORMAL")
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.executescript(_SCHEMA)
         self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -132,11 +141,16 @@ class SessionStore:
         self.close()
 
     def close(self) -> None:
-        self._conn.commit()
-        self._conn.close()
+        try:
+            self._conn.commit()
+        finally:
+            self._conn.close()
 
     def commit(self) -> None:
         self._conn.commit()
+
+    def rollback(self) -> None:
+        self._conn.rollback()
 
     # -- writing -----------------------------------------------------------
     def start_session(self, started_at: float, adapter: Optional[str] = None, command: Optional[str] = None) -> int:
@@ -159,6 +173,13 @@ class SessionStore:
             f"INSERT INTO devices ({columns}) VALUES ({placeholders}) "
             f"ON CONFLICT(session_id, address) DO UPDATE SET {updates}",
             (session_id,) + record_to_row(record),
+        )
+
+    def add_sightings(self, session_id: int, sightings: Iterable[Tuple[str, float, Optional[int]]]) -> None:
+        """Insert many (address, timestamp, rssi) sightings in one statement."""
+        self._conn.executemany(
+            "INSERT INTO sightings (session_id, address, ts, rssi) VALUES (?, ?, ?, ?)",
+            [(session_id, address.upper(), ts, rssi) for address, ts, rssi in sightings],
         )
 
     def add_sighting(self, session_id: int, address: str, ts: float, rssi: Optional[int]) -> None:

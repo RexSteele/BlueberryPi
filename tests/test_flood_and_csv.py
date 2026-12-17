@@ -67,8 +67,10 @@ def test_evicted_device_is_written_and_reloaded_without_losing_history(store):
     session.handle(make_obs(addr(1), ts=T0, rssi=-40, name="Keep me"))
     session.handle(make_obs(addr(1), ts=T0 + 1, rssi=-60))
     session.handle(make_obs(addr(2), ts=T0 + 2))
-    session.handle(make_obs(addr(3), ts=T0 + 3))      # evicts addr(1) to the store
+    session.handle(make_obs(addr(3), ts=T0 + 3))      # evicts addr(1)
     assert addr(1) not in session.devices
+    assert store.load_device(sid, addr(1)) is None    # written at the next flush, not in the callback
+    session.flush()
     assert store.load_device(sid, addr(1)).seen_count == 2
 
     session.handle(make_obs(addr(1), ts=T0 + 4, rssi=-50))  # heard again: reloaded, not new

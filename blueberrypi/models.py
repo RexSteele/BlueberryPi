@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 CLASSIC = "classic"
 LE = "le"
@@ -28,6 +28,22 @@ class Observation:
     service_uuids: Tuple[str, ...] = ()
     manufacturer_data: Dict[int, bytes] = field(default_factory=dict)  # company id -> payload
     service_data: Dict[str, bytes] = field(default_factory=dict)  # service uuid -> payload
+
+
+# Per-device limits on advertisement data. Real devices advertise a handful of each; the
+# limits stop one spoofing device from growing its record (and every log write) without bound.
+MAX_SERVICE_UUIDS = 64
+MAX_MANUFACTURER_IDS = 16
+MAX_SERVICE_DATA = 16
+MAX_PAYLOAD_BYTES = 255  # largest extended-advertising data field
+
+
+def _bounded_update(target: Dict[Any, bytes], new: Dict[Any, bytes], max_keys: int) -> None:
+    """Merge ``new`` into ``target``: existing keys are refreshed, new keys only while under
+    ``max_keys``, and payloads are truncated to ``MAX_PAYLOAD_BYTES``."""
+    for key, payload in new.items():
+        if key in target or len(target) < max_keys:
+            target[key] = bytes(payload[:MAX_PAYLOAD_BYTES])
 
 
 def _is_locally_administered(address: str) -> bool:
@@ -93,9 +109,14 @@ class DeviceRecord:
             if value is not None and value != "":
                 setattr(self, attr, value)
 
-        self.service_uuids.update(u.lower() for u in obs.service_uuids)
-        self.manufacturer_data.update(obs.manufacturer_data)
-        self.service_data.update({k.lower(): v for k, v in obs.service_data.items()})
+        # Advertisement contents are attacker-controlled: cap how much one device can store.
+        for uuid in obs.service_uuids:
+            if len(self.service_uuids) >= MAX_SERVICE_UUIDS:
+                break
+            self.service_uuids.add(uuid.lower())
+        _bounded_update(self.manufacturer_data, obs.manufacturer_data, MAX_MANUFACTURER_IDS)
+        _bounded_update(self.service_data, {k.lower(): v for k, v in obs.service_data.items()},
+                        MAX_SERVICE_DATA)
 
     @property
     def rssi_avg(self) -> Optional[float]:

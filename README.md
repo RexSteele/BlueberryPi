@@ -1,69 +1,127 @@
-# BlueBerry Pi - Final Project for CS370
+# BlueBerry Pi
 
-## Summary
+[![Tests](https://github.com/RexSteele/BlueberryPi/actions/workflows/tests.yml/badge.svg)](https://github.com/RexSteele/BlueberryPi/actions/workflows/tests.yml)
 
-BlueBerry Pi helps you find devices that are unexpectedly broadcasting a Bluetooth signal. It scans for nearby
-Bluetooth devices, looks up each device's manufacturer from its MAC address, lists the services the device
-advertises, and logs everything to a CSV file.
+BlueBerry Pi discovers, watches and documents the Bluetooth devices around you. It began as the final project
+for CS370.
 
-It is built for a Raspberry Pi (or any Linux machine with BlueZ) and uses classic Bluetooth discovery through
-PyBluez. Bluetooth Low Energy devices are not detected.
+- **Live view.** A terminal dashboard of every device in range, updated as signals come in.
+- **Logging.** Every session is stored in a SQLite log. You can export it to CSV or JSON for review later.
+- **Device details.** Address, name, manufacturer, device type, classic vs. Low Energy, signal strength
+  (current, average, min and max), transmit power, advertised services, and raw manufacturer and service data.
+
+Both **classic Bluetooth** (headsets, car kits, PCs) and **Bluetooth Low Energy** (phones, watches, earbuds,
+trackers, smart-home devices) are detected. Scanning is passive: BlueBerry Pi only listens and never connects
+to a device.
 
 ## Requirements
 
-- Linux with BlueZ and a Bluetooth adapter (tested on Raspberry Pi)
-- Python 3.7+
+- Python 3.10 or newer
+- **Linux with BlueZ** (e.g. a Raspberry Pi running Raspberry Pi OS Bookworm) to see classic and LE devices
+  together, plus details such as device type and address type.
+- It also runs on Windows and macOS through [bleak](https://github.com/hbldh/bleak), but only BLE devices are
+  seen there, with fewer details.
 
 ## Installation
 
 On Raspberry Pi OS / Debian:
 
 ```bash
-sudo apt install bluetooth libbluetooth-dev python3-bluez python3-prettytable
+sudo apt install bluetooth bluez python3-venv
 git clone https://github.com/RexSteele/BlueberryPi.git
 cd BlueberryPi
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -e .
 ```
 
-Or with pip (in a virtual environment):
-
-```bash
-sudo apt install bluetooth libbluetooth-dev
-pip install -r requirements.txt
-```
+This installs the `blueberrypi` command into the virtual environment. `python -m blueberrypi` works too.
 
 ## Usage
 
 ```bash
-python3 blueberrypi.py [-t SECONDS] [-o OUTPUT.csv] [-a] [-m MAC] [--no-art]
+blueberrypi live                     # live view until CTRL+C, logged
+blueberrypi live -t 300 --sort last  # live view for 5 minutes, most recently heard first
+blueberrypi scan -t 60               # scan for a minute, print each new device and a summary
+blueberrypi sessions                 # list logged sessions
+blueberrypi export                   # last session as CSV on standard output
+blueberrypi export -s 3 -f json --sightings -o session3.json
 ```
+
+### Options for `live` and `scan`
 
 | Option | Description |
 | --- | --- |
-| `-t`, `--time` | How long to scan, in seconds (default 10). |
-| `-o`, `--output` | CSV file to write to. New results are appended; a header row is added to a new file. Default `/tmp/Blueberry-DiscoveredDevices.csv`. |
-| `-a`, `--async` | Keep scanning in short rounds until the time runs out or you press CTRL+C, recording each new device once. |
-| `-m`, `--mac` | Only list the services of one device, e.g. `-m AA:BB:CC:DD:EE:FF`. No CSV is written. |
-| `--no-art` | Skip the random ASCII art on startup. |
+| `-t`, `--time SECONDS` | How long to scan. `live` runs until CTRL+C by default; `scan` defaults to 30 seconds. |
+| `-a`, `--adapter NAME` | Bluetooth adapter to use, e.g. `hci1` for a USB dongle (Linux). |
+| `--no-log` | Don't record the session. |
+| `--db PATH` | Log file to use (see [The log](#the-log)). |
+| `--sighting-interval SECONDS` | Log at most one signal-strength sample per device per interval (default 1). |
+| `--stale SECONDS` | `live` only: dim devices not heard from for this long (default 30). |
+| `--sort rssi\|first\|last\|name\|address` | `live` only: row order (default strongest signal first). |
+| `--no-art` | `scan` only: skip the ASCII art. |
 
-Service discovery may need root or membership of the `bluetooth` group:
+### The live view
+
+| Column | Meaning |
+| --- | --- |
+| Address | Bluetooth address. Many BLE devices use *random* addresses that change over time. |
+| Name | Advertised device name, if any. |
+| Type | Device type reported by BlueZ (phone, headset, keyboard…). |
+| Manufacturer | From the address's IEEE OUI, or from the BLE company ID (`Company 0x004C`) when the address is random. Company names come in a later version. |
+| Link | `classic`, `le`, `dual`, or `unknown`. |
+| RSSI / Avg | Latest and average signal strength in dBm. Closer to 0 means closer to the device. |
+| Seen | Number of advertisements or updates received. |
+| First / Last | How long ago the device was first and last heard. |
+
+In terminals narrower than 110 columns, the Link, Avg and First columns are hidden.
+
+## The log
+
+Sessions are stored in SQLite at `~/.local/share/blueberrypi/blueberrypi.db`. Override this with `--db` or the
+`BLUEBERRYPI_DB` environment variable. Each session records:
+
+- `sessions`: start and end time, adapter, command and version
+- `devices`: one row per device per session, with everything learned about it
+- `sightings`: timestamped signal-strength samples for plotting a device's movement over time
+
+`export` writes one CSV row per device, or a JSON document. Add `--sightings` to include the signal-strength
+history in JSON.
+
+## Development
 
 ```bash
-sudo python3 blueberrypi.py -t 30
+pip install -e ".[test]"
+pytest --cov=blueberrypi
 ```
 
-### Output
+The unit tests use fake scanners, so they need no Bluetooth hardware and run on any OS. GitHub Actions runs
+them on every push and pull request.
 
-Each row of the CSV holds: MAC address, device name, manufacturer, service classes, service name, profiles,
-description, provider, service ID, protocol, port and scan time. Devices whose services could not be read get a
-row with only the first three fields and the scan time.
+Code layout (`blueberrypi/`):
 
-## Manufacturer data
+| Module | Purpose |
+| --- | --- |
+| `scanner.py` | bleak/BlueZ discovery, turning advertisements into `Observation`s |
+| `models.py` | `Observation` and `DeviceRecord` (merging many observations of one device) |
+| `session.py` | A running session: in-memory records, throttled logging, periodic flushes |
+| `store.py` | SQLite schema, reading and writing |
+| `identify.py`, `oui.py` | Manufacturer and device-type lookups |
+| `live.py` | Rich tables for the live view and summaries |
+| `export.py` | CSV / JSON export |
+| `cli.py` | The `blueberrypi` command |
 
-`manufacturerOUI.csv` is the IEEE MA-L (OUI) registry. Some entries in the committed copy were damaged by a
-spreadsheet program; the lookup repairs stripped leading zeros and skips entries it cannot recover. For the best
-results, replace it with a fresh copy from <https://standards-oui.ieee.org/oui/oui.csv>.
+## Roadmap
+
+1. ~~Classic + BLE scanner, SQLite logging, live terminal view~~
+2. Identification tables: Bluetooth SIG company IDs, service UUIDs, appearance and Class of Device decoding, and
+   a fresh IEEE OUI list. The bundled `manufacturerOUI.csv` has rows damaged by a spreadsheet program; the
+   lookup repairs stripped leading zeros and skips the rest.
+3. Opt-in `--probe`: connect to devices to read model/firmware and classic SDP services
+4. Web view of the live session
 
 ## Authors
+
 Rex Steele
 
 Benny Roesler

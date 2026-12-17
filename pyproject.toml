@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "blueberrypi"
+version = "0.2.0"
+description = "Discover, watch and log nearby Bluetooth (classic + BLE) devices"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Rex Steele" }, { name = "Benny Roesler" }]
+dependencies = [
+    "bleak>=3.0,<4",
+    "rich>=13",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7", "pytest-cov>=4"]
+
+[project.scripts]
+blueberrypi = "blueberrypi.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["blueberrypi*"]
+
+[tool.setuptools.package-data]
+blueberrypi = ["data/*.csv", "data/ascii_art/*.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

@@ -1,4 +1,0 @@
-prettytable
-# The PyBluez release on PyPI (0.23) no longer builds on current Python/setuptools.
-# On Raspberry Pi OS, prefer `sudo apt install python3-bluez` and remove this line.
-pybluez @ git+https://github.com/pybluez/pybluez.git

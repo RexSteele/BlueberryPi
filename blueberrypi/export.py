@@ -9,6 +9,7 @@ from typing import IO, Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from blueberrypi import identify
 from blueberrypi.models import DeviceRecord
 from blueberrypi.oui import OuiTable
+from blueberrypi.sanitize import clean
 
 CSV_COLUMNS = [
     "address", "name", "manufacturer", "device_type", "transport", "address_type",
@@ -77,9 +78,14 @@ def write_csv(records: Iterable[DeviceRecord], out: IO[str], oui: Optional[OuiTa
     count = 0
     for record in records:
         row = device_dict(record, oui)
-        writer.writerow({col: _csv_cell(row[col]) for col in CSV_COLUMNS})
+        writer.writerow({col: _printable(_csv_cell(row[col])) for col in CSV_COLUMNS})
         count += 1
     return count
+
+
+def _printable(value: Any) -> Any:
+    """Strip control characters from text: CSV is often viewed in a terminal (export to stdout)."""
+    return clean(value) if isinstance(value, str) else value
 
 
 def write_json(

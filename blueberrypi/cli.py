@@ -11,12 +11,19 @@ from typing import Callable, List, Optional, Tuple
 from rich.console import Console
 from rich.live import Live
 from rich.table import Table
+from rich.text import Text
 
 from blueberrypi import __version__, art, export, identify, scanner
 from blueberrypi.live import SORT_KEYS, device_table, format_age, live_view
 from blueberrypi.models import DeviceRecord
 from blueberrypi.scanner import ScannerError
 from blueberrypi.session import ScanFn, ScanSession, run as run_session
+from blueberrypi.sanitize import safe_text
+
+
+def _error(console: Console, message: str) -> None:
+    """Print an error. The message is plain text (never markup): it may hold paths or device data."""
+    console.print(Text.assemble(("Error: ", "bold red"), safe_text(message)))
 from blueberrypi.store import SessionStore, default_db_path
 
 
@@ -105,12 +112,12 @@ def _record_session(
 def _report_end(console: Console, args: argparse.Namespace, session: ScanSession, session_id: Optional[int],
                 error: Optional[ScannerError]) -> int:
     if error is not None:
-        console.print(f"[bold red]Error:[/] {error}")
+        _error(console, str(error))
         console.print("Is Bluetooth switched on, and does this user have access to it?")
     console.print(f"{len(session.devices)} devices found.")
     if session_id is not None:
-        console.print(f"Logged as session {session_id} in {args.db} "
-                      f"(export with: blueberrypi export --session {session_id})")
+        console.print(safe_text(f"Logged as session {session_id} in {args.db} "
+                                f"(export with: blueberrypi export --session {session_id})"))
     return 1 if error is not None else 0
 
 
@@ -142,7 +149,8 @@ def cmd_scan(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int
 
     def on_new(record: DeviceRecord) -> None:
         details = [record.name or "(no name)", identify.device_type(record), identify.manufacturer(record)]
-        console.print(f"FOUND: {record.address} - " + " - ".join(d for d in details if d), markup=False)
+        line = f"FOUND: {record.address} - " + " - ".join(d for d in details if d)
+        console.print(safe_text(line), highlight=False)  # the name comes from an untrusted device
 
     session, session_id, error = _record_session(args, scan_fn, on_new_device=on_new)
     if session.devices:
@@ -153,7 +161,7 @@ def cmd_scan(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int
 
 def _open_existing_store(console: Console, path: str) -> Optional[SessionStore]:
     if not os.path.exists(path):
-        console.print(f"[bold red]Error:[/] no log found at {path}. Run 'blueberrypi live' or 'scan' first.")
+        _error(console, f"no log found at {path}. Run 'blueberrypi live' or 'scan' first.")
         return None
     return SessionStore(path)
 
@@ -168,13 +176,13 @@ def cmd_sessions(args: argparse.Namespace, console: Console) -> int:
         console.print("No sessions logged yet.")
         return 0
 
-    table = Table(title=f"Sessions in {args.db}", header_style="bold")
+    table = Table(title=safe_text(f"Sessions in {args.db}"), header_style="bold")
     for column in ("ID", "Started", "Duration", "Devices", "Command", "Adapter"):
         table.add_column(column)
     for s in sessions:
         duration = "running/aborted" if s["ended_at"] is None else format_age(s["ended_at"] - s["started_at"])
         table.add_row(str(s["id"]), export.iso_time(s["started_at"]), duration, str(s["device_count"]),
-                      s["command"] or "-", s["adapter"] or "default")
+                      safe_text(s["command"] or "-"), safe_text(s["adapter"] or "default"))
     console.print(table)
     return 0
 
@@ -186,7 +194,7 @@ def cmd_export(args: argparse.Namespace, console: Console) -> int:
     with store:
         session_id = store.resolve_session(args.session)
         if session_id is None:
-            console.print(f"[bold red]Error:[/] no session {args.session!r} in {args.db}")
+            _error(console, f"no session {args.session!r} in {args.db}")
             return 1
         session = store.get_session(session_id)
         records = store.load_devices(session_id)
@@ -205,7 +213,7 @@ def cmd_export(args: argparse.Namespace, console: Console) -> int:
         if out is not sys.stdout:
             out.close()
     if args.output != "-":
-        console.print(f"Exported {len(records)} devices from session {session_id} to {args.output}")
+        console.print(safe_text(f"Exported {len(records)} devices from session {session_id} to {args.output}"))
     return 0
 
 

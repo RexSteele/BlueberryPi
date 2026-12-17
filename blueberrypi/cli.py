@@ -1,0 +1,229 @@
+"""Command-line interface: blueberrypi live | scan | sessions | export."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import os
+import sys
+import time
+from typing import Callable, List, Optional, Tuple
+
+from rich.console import Console
+from rich.live import Live
+from rich.table import Table
+
+from blueberrypi import __version__, art, export, identify, scanner
+from blueberrypi.live import SORT_KEYS, device_table, format_age, live_view
+from blueberrypi.models import DeviceRecord
+from blueberrypi.scanner import ScannerError
+from blueberrypi.session import ScanFn, ScanSession, run as run_session
+from blueberrypi.store import SessionStore, default_db_path
+
+
+def _positive_float(value: str) -> float:
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a number")
+    if number <= 0:
+        raise argparse.ArgumentTypeError("must be greater than 0")
+    return number
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="blueberrypi",
+        description="Discover, watch and log nearby Bluetooth (classic + BLE) devices.",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = parser.add_subparsers(dest="command", metavar="COMMAND")
+    sub.required = True
+
+    db_opts = argparse.ArgumentParser(add_help=False)
+    db_opts.add_argument("--db", default=default_db_path(),
+                         help="SQLite log file (default: %(default)s; override with $BLUEBERRYPI_DB)")
+
+    scan_opts = argparse.ArgumentParser(add_help=False, parents=[db_opts])
+    scan_opts.add_argument("-a", "--adapter", help="Bluetooth adapter to use, e.g. hci1 (default: system default)")
+    scan_opts.add_argument("--no-log", action="store_true", help="Do not write this session to the log")
+    scan_opts.add_argument("--sighting-interval", type=_positive_float, default=1.0, metavar="SECONDS",
+                           help="Log at most one signal-strength sample per device per interval (default: 1)")
+
+    live = sub.add_parser("live", parents=[scan_opts], help="Live view of devices in range (logs by default)")
+    live.add_argument("-t", "--time", type=_positive_float, default=None, metavar="SECONDS",
+                      help="Stop after this many seconds (default: run until CTRL+C)")
+    live.add_argument("--stale", type=_positive_float, default=30.0, metavar="SECONDS",
+                      help="Dim devices not heard from for this long (default: 30)")
+    live.add_argument("--sort", choices=SORT_KEYS, default="rssi", help="Sort order (default: rssi)")
+
+    scan = sub.add_parser("scan", parents=[scan_opts], help="Scan for a fixed time and print a summary")
+    scan.add_argument("-t", "--time", type=_positive_float, default=30.0, metavar="SECONDS",
+                      help="How long to scan (default: 30)")
+    scan.add_argument("--no-art", action="store_true", help="Skip the ASCII art")
+
+    sub.add_parser("sessions", parents=[db_opts], help="List logged scan sessions")
+
+    exp = sub.add_parser("export", parents=[db_opts], help="Export a logged session to CSV or JSON")
+    exp.add_argument("-s", "--session", default="last", help="Session id, or 'last' (default)")
+    exp.add_argument("-f", "--format", choices=("csv", "json"), default="csv", help="Output format (default: csv)")
+    exp.add_argument("-o", "--output", default="-", help="Output file (default: standard output)")
+    exp.add_argument("--sightings", action="store_true",
+                     help="JSON only: include every logged signal-strength sample")
+    return parser
+
+
+def _record_session(
+    args: argparse.Namespace,
+    scan_fn: ScanFn,
+    on_new_device: Optional[Callable[[DeviceRecord], None]] = None,
+    make_tick: Optional[Callable[[ScanSession], Callable[[], None]]] = None,
+) -> Tuple[ScanSession, Optional[int], Optional[ScannerError]]:
+    """Run a scan, logging to the store unless --no-log. Returns (session, session id, error)."""
+    store = None
+    session_id = None
+    if not args.no_log:
+        store = SessionStore(args.db)
+        session_id = store.start_session(time.time(), args.adapter, args.command)
+    session = ScanSession(store, session_id, args.sighting_interval, on_new_device)
+    on_tick = make_tick(session) if make_tick else None
+
+    error = None
+    try:
+        asyncio.run(run_session(session, args.time, args.adapter, on_tick=on_tick, scan_fn=scan_fn))
+    except KeyboardInterrupt:
+        pass
+    except ScannerError as exc:
+        error = exc
+    finally:
+        session.flush()
+        if store is not None:
+            store.end_session(session_id, time.time())
+            store.close()
+    return session, session_id, error
+
+
+def _report_end(console: Console, args: argparse.Namespace, session: ScanSession, session_id: Optional[int],
+                error: Optional[ScannerError]) -> int:
+    if error is not None:
+        console.print(f"[bold red]Error:[/] {error}")
+        console.print("Is Bluetooth switched on, and does this user have access to it?")
+    console.print(f"{len(session.devices)} devices found.")
+    if session_id is not None:
+        console.print(f"Logged as session {session_id} in {args.db} "
+                      f"(export with: blueberrypi export --session {session_id})")
+    return 1 if error is not None else 0
+
+
+def cmd_live(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int:
+    started = time.monotonic()
+    logging_to = None if args.no_log else args.db
+
+    with Live(console=console, auto_refresh=False) as live:
+        def make_tick(session: ScanSession) -> Callable[[], None]:
+            def tick() -> None:
+                view = live_view(session.devices.values(), time.time(), time.monotonic() - started,
+                                 args.stale, args.sort, logging_to=logging_to, width=console.width)
+                live.update(view, refresh=True)
+            return tick
+
+        session, session_id, error = _record_session(args, scan_fn, make_tick=make_tick)
+
+    if not console.is_terminal:
+        console.line()  # Live leaves the cursor at the end of the last row when output is redirected
+    return _report_end(console, args, session, session_id, error)
+
+
+def cmd_scan(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int:
+    if not args.no_art:
+        text = art.random_art()
+        if text:
+            console.print(text, markup=False, highlight=False)
+    console.print(f"Scanning for {args.time:g} seconds (CTRL+C to stop early)...")
+
+    def on_new(record: DeviceRecord) -> None:
+        details = [record.name or "(no name)", identify.device_type(record), identify.manufacturer(record)]
+        console.print(f"FOUND: {record.address} - " + " - ".join(d for d in details if d), markup=False)
+
+    session, session_id, error = _record_session(args, scan_fn, on_new_device=on_new)
+    if session.devices:
+        console.print(device_table(session.devices.values(), time.time(), stale_after=float("inf"),
+                                   width=console.width))
+    return _report_end(console, args, session, session_id, error)
+
+
+def _open_existing_store(console: Console, path: str) -> Optional[SessionStore]:
+    if not os.path.exists(path):
+        console.print(f"[bold red]Error:[/] no log found at {path}. Run 'blueberrypi live' or 'scan' first.")
+        return None
+    return SessionStore(path)
+
+
+def cmd_sessions(args: argparse.Namespace, console: Console) -> int:
+    store = _open_existing_store(console, args.db)
+    if store is None:
+        return 1
+    with store:
+        sessions = store.list_sessions()
+    if not sessions:
+        console.print("No sessions logged yet.")
+        return 0
+
+    table = Table(title=f"Sessions in {args.db}", header_style="bold")
+    for column in ("ID", "Started", "Duration", "Devices", "Command", "Adapter"):
+        table.add_column(column)
+    for s in sessions:
+        duration = "running/aborted" if s["ended_at"] is None else format_age(s["ended_at"] - s["started_at"])
+        table.add_row(str(s["id"]), export.iso_time(s["started_at"]), duration, str(s["device_count"]),
+                      s["command"] or "-", s["adapter"] or "default")
+    console.print(table)
+    return 0
+
+
+def cmd_export(args: argparse.Namespace, console: Console) -> int:
+    store = _open_existing_store(console, args.db)
+    if store is None:
+        return 1
+    with store:
+        session_id = store.resolve_session(args.session)
+        if session_id is None:
+            console.print(f"[bold red]Error:[/] no session {args.session!r} in {args.db}")
+            return 1
+        session = store.get_session(session_id)
+        records = store.load_devices(session_id)
+        sightings = store.load_sightings(session_id) if args.sightings else None
+
+    if args.sightings and args.format != "json":
+        console.print("[yellow]Note:[/] --sightings only applies to JSON export; ignoring it.")
+
+    out = sys.stdout if args.output == "-" else open(args.output, "w", newline="", encoding="utf-8")
+    try:
+        if args.format == "csv":
+            export.write_csv(records, out)
+        else:
+            export.write_json(session, records, out, sightings=sightings)
+    finally:
+        if out is not sys.stdout:
+            out.close()
+    if args.output != "-":
+        console.print(f"Exported {len(records)} devices from session {session_id} to {args.output}")
+    return 0
+
+
+def main(argv: Optional[List[str]] = None, console: Optional[Console] = None,
+         scan_fn: ScanFn = scanner.scan) -> int:
+    args = build_parser().parse_args(argv)
+    # Status messages go to stderr so `export` output on stdout can be piped cleanly.
+    console = console or Console(stderr=args.command == "export")
+    if args.command == "live":
+        return cmd_live(args, console, scan_fn)
+    if args.command == "scan":
+        return cmd_scan(args, console, scan_fn)
+    if args.command == "sessions":
+        return cmd_sessions(args, console)
+    if args.command == "export":
+        return cmd_export(args, console)
+    raise AssertionError(f"unhandled command {args.command}")  # pragma: no cover
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

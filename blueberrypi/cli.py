@@ -42,12 +42,12 @@ def _positive_int(value: str) -> int:
     return number
 
 
-ART_CHOICES = ("trex", "random", "none")
+ART_CHOICES = ("pie", "random", "none")
 
 
 def show_art(console: Console, choice: str) -> None:
     """Show the startup art picked with --art."""
-    if choice == "trex":
+    if choice == "pie":
         art.play(console)
     elif choice == "random":
         text = art.random_art()
@@ -86,8 +86,8 @@ def build_parser() -> argparse.ArgumentParser:
     scan_opts.add_argument("--max-devices", type=_positive_int, default=DEFAULT_MAX_DEVICES, metavar="N",
                            help="Devices kept in memory; the least recently heard are moved to the log beyond "
                                 "this (default: %(default)s)")
-    scan_opts.add_argument("--art", choices=ART_CHOICES, default="trex",
-                           help="Startup art: the transmitting T-Rex (default), a random classic, or none")
+    scan_opts.add_argument("--art", choices=ART_CHOICES, default="pie",
+                           help="Startup art: the transmitting blueberry pie (default), a random classic, or none")
     scan_opts.add_argument("--no-art", dest="art", action="store_const", const="none", help="Same as --art none")
 
     live = sub.add_parser("live", parents=[scan_opts], help="Live view of devices in range (logs by default)")

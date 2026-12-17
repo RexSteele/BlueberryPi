@@ -1,7 +1,8 @@
 """ASCII art shown when a scan starts.
 
-The primary art is a T-Rex wearing a Bluetooth headset, with three lightning bolts next
-to it that flash on and off like a transmit signal. It lives in ``data/trex_headset.txt``:
+The primary art is a blueberry pie with a computer chip sticking out of it, and three
+lightning bolts beside the chip that flash on and off like a transmit signal. It lives in
+``data/blueberry_pi.txt``:
 the drawing, a ``@@ transmit @@`` line, then an overlay of the same layout in which every
 non-space character is part of a bolt. The older random art is still in ``data/ascii_art``.
 """
@@ -19,7 +20,7 @@ from rich.text import Text
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 ART_DIR = os.path.join(DATA_DIR, "ascii_art")
-PRIMARY_ART = os.path.join(DATA_DIR, "trex_headset.txt")
+PRIMARY_ART = os.path.join(DATA_DIR, "blueberry_pi.txt")
 OVERLAY_MARKER = "@@ transmit @@"
 BOLT_STYLE = "bold bright_yellow"
 

@@ -82,15 +82,28 @@ def test_load_missing_file(tmp_path):
     assert AnimatedArt.load(str(tmp_path / "missing.txt")) is None
 
 
-def test_primary_trex_art():
+def test_primary_blueberry_pie_art():
     art = AnimatedArt.load()
     assert art is not None
     on, off = art.plain(True), art.plain(False)
-    assert "[##]" in on and "(@)" in on and "`o" in on  # ear cup, eye, mic tip
-    assert "(O)" in on                                  # nostril
+    assert "BLUEBERRY" in on and "\\_/" in on and "---|" in on  # chip label, notch, pins
+    assert "#==#" in on and "@" in on and "o" in on               # lattice top and berries
     assert on.count("/_") - off.count("/_") == 3   # three lightning bolts that switch off
-    assert len(art.overlay) > 0
+    assert off.count("/_") == 0
     assert art.width <= 80, "should fit a standard 80-column terminal"
+
+
+def test_bolts_sit_beside_the_chip():
+    art = AnimatedArt.load()
+    chip_rows = [r for r, line in enumerate(art.base) if "---|" in line]
+    chip_right = max(art.base[r].rindex("|---") + 4 for r in chip_rows)
+    bolt_cells = [(r, c) for r in range(len(art.overlay)) for c in art._overlay_cells(r)]
+    assert bolt_cells
+    assert all(r in chip_rows for r, _ in bolt_cells), "bolts should be level with the chip"
+    assert all(c >= chip_right for _, c in bolt_cells), "bolts should be to the right of the chip"
+    # bolts only ever cover blank space, so switching them off never erases the drawing
+    for r, c in bolt_cells:
+        assert c >= len(art.base[r]) or art.base[r][c] == " "
 
 
 # -- play ------------------------------------------------------------------

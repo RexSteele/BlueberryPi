@@ -62,7 +62,7 @@ blueberrypi export -s 3 -f json --sightings -o session3.json
 | `--max-devices N` | Devices kept in memory (default 5000). Beyond this, the least recently heard are written to the log and reloaded if heard again, which keeps memory flat during floods of spoofed addresses. |
 | `--stale SECONDS` | `live` only: dim devices not heard from for this long (default 30). |
 | `--sort rssi\|first\|last\|name\|address` | `live` only: row order (default strongest signal first). |
-| `--art trex\|random\|none` | Startup art: the T-Rex with a Bluetooth headset and flashing transmit bolts (default), a random classic from `data/ascii_art`, or nothing. `--no-art` is the same as `--art none`. |
+| `--art pie\|random\|none` | Startup art: a blueberry pie with a computer chip sticking out of it and transmit bolts flashing beside the chip (default), a random classic from `data/ascii_art`, or nothing. `--no-art` is the same as `--art none`. |
 
 ### The live view
 

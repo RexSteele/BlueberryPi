@@ -59,7 +59,7 @@ def test_scan_logs_session(console, db):
 
 
 @pytest.mark.parametrize("command", ["scan", "live"])
-def test_trex_art_plays_by_default(console, db, monkeypatch, command):
+def test_pie_art_plays_by_default(console, db, monkeypatch, command):
     played = []
     monkeypatch.setattr(cli.art, "play", lambda c: played.append(c))
     run_cli([command, "--db", db, "-t", "1"], console)
@@ -69,7 +69,7 @@ def test_trex_art_plays_by_default(console, db, monkeypatch, command):
 @pytest.mark.parametrize("command", ["scan", "live"])
 def test_random_art_option(console, db, monkeypatch, command):
     monkeypatch.setattr(cli.art, "random_art", lambda: "<<ART>>")
-    monkeypatch.setattr(cli.art, "play", lambda c: pytest.fail("T-Rex should not play"))
+    monkeypatch.setattr(cli.art, "play", lambda c: pytest.fail("the pie should not play"))
     run_cli([command, "--db", db, "-t", "1", "--art", "random"], console)
     assert "<<ART>>" in console_text(console)
 
@@ -82,10 +82,16 @@ def test_art_can_be_turned_off(console, db, monkeypatch, flag):
     assert code == 0
 
 
-def test_real_trex_art_in_scan_output(console, db):
+def test_real_pie_art_in_scan_output(console, db):
     run_cli(["scan", "--db", db, "-t", "1"], console)
     out = console_text(console)
-    assert "[##]" in out and "(@)" in out  # headset ear cup and eye, printed without animation
+    assert "BLUEBERRY" in out and "#==#" in out  # chip label and lattice, printed without animation
+    assert "/_" in out                            # with the signal on
+
+
+def test_old_trex_choice_is_gone(console, db):
+    with pytest.raises(SystemExit):
+        run_cli(["scan", "--db", db, "-t", "1", "--art", "trex"], console)
 
 
 def test_scan_no_log_writes_nothing(console, db):

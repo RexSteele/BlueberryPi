@@ -1,7 +1,7 @@
 """Rendering of device tables for the live view and end-of-scan summaries."""
 from __future__ import annotations
 
-from typing import Iterable, List, Optional
+from typing import Any, Callable, Iterable, List, Optional
 
 from rich import box
 from rich.console import Group
@@ -11,6 +11,7 @@ from rich.text import Text
 from blueberrypi import identify
 from blueberrypi.models import DeviceRecord
 from blueberrypi.oui import OuiTable
+from blueberrypi.sanitize import clean, safe_text
 
 SORT_KEYS = ("rssi", "first", "last", "name", "address")
 COMPACT_BELOW = 110  # console widths narrower than this get the compact table
@@ -26,6 +27,10 @@ def format_age(seconds: float) -> str:
         return f"{minutes}m{secs:02d}s"
     hours, minutes = divmod(minutes, 60)
     return f"{hours}h{minutes:02d}m"
+
+
+def _as_safe_text(getter: Callable[[DeviceRecord], Any]) -> Callable[[DeviceRecord], Text]:
+    return lambda record: safe_text(getter(record))
 
 
 def sort_records(records: Iterable[DeviceRecord], key: str = "rssi") -> List[DeviceRecord]:
@@ -81,8 +86,11 @@ def device_table(
     ]
     columns = [c for c in columns if not (compact and len(c) == 4)]
 
+
+    # Cells are Text objects, never markup strings: names come from untrusted devices.
     for header, _, options in (c[:3] for c in columns):
         table.add_column(header, **options)
+    columns = [(c[0], _as_safe_text(c[1])) for c in columns]
     for record in sort_records(records, sort):
         stale = now - record.last_seen > stale_after
         table.add_row(*(getter(record) for _, getter, *_ in columns), style="dim" if stale else None)
@@ -105,7 +113,7 @@ def live_view(
     status = Text.assemble(
         ("BlueberryPi live", "bold blue"),
         f"  |  {in_range} in range, {len(records)} seen  |  running {format_age(elapsed)}",
-        f"  |  logging to {logging_to}" if logging_to else "  |  not logging",
+        f"  |  logging to {clean(logging_to)}" if logging_to else "  |  not logging",
         "  |  CTRL+C to stop",
     )
     return Group(status, device_table(records, now, stale_after, sort, oui, width=width))

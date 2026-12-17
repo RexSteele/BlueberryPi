@@ -24,7 +24,7 @@ blueberrypi = "blueberrypi.cli:main"
 include = ["blueberrypi*"]
 
 [tool.setuptools.package-data]
-blueberrypi = ["data/*.csv", "data/ascii_art/*.txt"]
+blueberrypi = ["data/*.csv", "data/*.txt", "data/ascii_art/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

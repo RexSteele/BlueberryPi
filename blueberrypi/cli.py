@@ -42,6 +42,19 @@ def _positive_int(value: str) -> int:
     return number
 
 
+ART_CHOICES = ("pie", "random", "none")
+
+
+def show_art(console: Console, choice: str) -> None:
+    """Show the startup art picked with --art."""
+    if choice == "pie":
+        art.play(console)
+    elif choice == "random":
+        text = art.random_art()
+        if text:
+            console.print(text, markup=False, highlight=False)
+
+
 def _positive_float(value: str) -> float:
     try:
         number = float(value)
@@ -73,6 +86,9 @@ def build_parser() -> argparse.ArgumentParser:
     scan_opts.add_argument("--max-devices", type=_positive_int, default=DEFAULT_MAX_DEVICES, metavar="N",
                            help="Devices kept in memory; the least recently heard are moved to the log beyond "
                                 "this (default: %(default)s)")
+    scan_opts.add_argument("--art", choices=ART_CHOICES, default="pie",
+                           help="Startup art: the transmitting blueberry pie (default), a random classic, or none")
+    scan_opts.add_argument("--no-art", dest="art", action="store_const", const="none", help="Same as --art none")
 
     live = sub.add_parser("live", parents=[scan_opts], help="Live view of devices in range (logs by default)")
     live.add_argument("-t", "--time", type=_positive_float, default=None, metavar="SECONDS",
@@ -84,7 +100,6 @@ def build_parser() -> argparse.ArgumentParser:
     scan = sub.add_parser("scan", parents=[scan_opts], help="Scan for a fixed time and print a summary")
     scan.add_argument("-t", "--time", type=_positive_float, default=30.0, metavar="SECONDS",
                       help="How long to scan (default: 30)")
-    scan.add_argument("--no-art", action="store_true", help="Skip the ASCII art")
 
     sessions = sub.add_parser("sessions", parents=[db_opts], help="List or delete logged scan sessions")
     remove = sessions.add_mutually_exclusive_group()
@@ -194,6 +209,7 @@ def _report_end(console: Console, args: argparse.Namespace, session: ScanSession
 
 
 def cmd_live(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int:
+    show_art(console, args.art)
     started = time.monotonic()
     logging_to = None if args.no_log else args.db
     clock_warning = implausible_clock_warning()
@@ -219,10 +235,7 @@ def cmd_live(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int
 
 
 def cmd_scan(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int:
-    if not args.no_art:
-        text = art.random_art()
-        if text:
-            console.print(text, markup=False, highlight=False)
+    show_art(console, args.art)
     clock_warning = implausible_clock_warning()
     if clock_warning:
         _warn(console, clock_warning)

@@ -1,7 +1,8 @@
 """Rendering of device tables for the live view and end-of-scan summaries."""
 from __future__ import annotations
 
-from typing import Any, Callable, Iterable, List, Optional
+import heapq
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from rich import box
 from rich.console import Group
@@ -15,6 +16,7 @@ from blueberrypi.sanitize import clean, safe_text
 
 SORT_KEYS = ("rssi", "first", "last", "name", "address")
 COMPACT_BELOW = 110  # console widths narrower than this get the compact table
+LIVE_CHROME_LINES = 6  # status line + blank + table header/rule + caption + spare line
 
 
 def format_age(seconds: float) -> str:
@@ -33,20 +35,38 @@ def _as_safe_text(getter: Callable[[DeviceRecord], Any]) -> Callable[[DeviceReco
     return lambda record: safe_text(getter(record))
 
 
-def sort_records(records: Iterable[DeviceRecord], key: str = "rssi") -> List[DeviceRecord]:
-    """Sort records for display. 'rssi' puts the strongest signal first, unknown RSSI last."""
+_SORT_KEY_FUNCS: Dict[str, Callable[[DeviceRecord], Any]] = {
+    "rssi": lambda r: (r.rssi_last is None, -(r.rssi_last or 0), r.address),
+    "first": lambda r: (r.first_seen, r.address),
+    "last": lambda r: (-r.last_seen, r.address),
+    "name": lambda r: ((r.name or "\uffff").lower(), r.address),
+    "address": lambda r: r.address,
+}
+
+
+def sort_records(records: Iterable[DeviceRecord], key: str = "rssi",
+                 limit: Optional[int] = None) -> List[DeviceRecord]:
+    """Sort records for display. 'rssi' puts the strongest signal first, unknown RSSI last.
+
+    With ``limit``, only the first ``limit`` records are returned, found with a heap in
+    O(n log limit) instead of sorting everything.
+    """
+    try:
+        key_func = _SORT_KEY_FUNCS[key]
+    except KeyError:
+        raise ValueError(f"unknown sort key {key!r}; expected one of {SORT_KEYS}") from None
+    if limit is not None:
+        return heapq.nsmallest(max(0, limit), records, key=key_func)
+    return sorted(records, key=key_func)
+
+
+def _top_records(records: Iterable[DeviceRecord], sort: str,
+                 max_rows: Optional[int]) -> Tuple[List[DeviceRecord], int]:
+    """The records to show and how many were left out."""
     records = list(records)
-    if key == "rssi":
-        return sorted(records, key=lambda r: (r.rssi_last is None, -(r.rssi_last or 0), r.address))
-    if key == "first":
-        return sorted(records, key=lambda r: (r.first_seen, r.address))
-    if key == "last":
-        return sorted(records, key=lambda r: (-r.last_seen, r.address))
-    if key == "name":
-        return sorted(records, key=lambda r: ((r.name or "￿").lower(), r.address))
-    if key == "address":
-        return sorted(records, key=lambda r: r.address)
-    raise ValueError(f"unknown sort key {key!r}; expected one of {SORT_KEYS}")
+    if max_rows is None or len(records) <= max_rows:
+        return records, 0
+    return sort_records(records, sort, max_rows), len(records) - max_rows
 
 
 def device_table(
@@ -57,14 +77,19 @@ def device_table(
     oui: Optional[OuiTable] = None,
     title: Optional[str] = None,
     width: Optional[int] = None,
+    max_rows: Optional[int] = None,
 ) -> Table:
     """A table of devices. Devices not heard from for ``stale_after`` seconds are dimmed.
 
     If ``width`` (the console width) is below ``COMPACT_BELOW``, the Link, Avg and First
     columns are left out so each device still fits on one line, e.g. over SSH to the Pi.
+    With ``max_rows``, only the top rows in sort order are built and a caption says how
+    many were left out, so drawing cost stays flat however many devices are around.
     """
     compact = width is not None and width < COMPACT_BELOW
-    table = Table(title=title, expand=False, header_style="bold", box=box.SIMPLE_HEAD,
+    records, hidden = _top_records(records, sort, max_rows)
+    caption = f"+{hidden} more not shown (sorted by {sort})" if hidden else None
+    table = Table(title=title, caption=caption, expand=False, header_style="bold", box=box.SIMPLE_HEAD,
                   padding=(0, 1), collapse_padding=True)
     # (header, value getter, column options); text columns truncate instead of wrapping.
     columns = [
@@ -106,14 +131,21 @@ def live_view(
     oui: Optional[OuiTable] = None,
     logging_to: Optional[str] = None,
     width: Optional[int] = None,
+    height: Optional[int] = None,
+    seen: Optional[int] = None,
 ) -> Group:
-    """The full live screen: a status line above the device table."""
+    """The full live screen: a status line above the device table.
+
+    ``height`` (the terminal height) limits the table to the rows that fit on screen.
+    ``seen`` overrides the "seen" count (e.g. to include devices evicted from memory).
+    """
     records = list(records)
     in_range = sum(1 for r in records if now - r.last_seen <= stale_after)
     status = Text.assemble(
         ("BlueberryPi live", "bold blue"),
-        f"  |  {in_range} in range, {len(records)} seen  |  running {format_age(elapsed)}",
+        f"  |  {in_range} in range, {len(records) if seen is None else seen} seen  |  running {format_age(elapsed)}",
         f"  |  logging to {clean(logging_to)}" if logging_to else "  |  not logging",
         "  |  CTRL+C to stop",
     )
-    return Group(status, device_table(records, now, stale_after, sort, oui, width=width))
+    max_rows = None if height is None else max(1, height - LIVE_CHROME_LINES)
+    return Group(status, device_table(records, now, stale_after, sort, oui, width=width, max_rows=max_rows))

@@ -57,6 +57,7 @@ blueberrypi export -s 3 -f json --sightings -o session3.json
 | `--no-log` | Don't record the session. |
 | `--db PATH` | Log file to use (see [The log](#the-log)). |
 | `--sighting-interval SECONDS` | Log at most one signal-strength sample per device per interval (default 1). |
+| `--max-devices N` | Devices kept in memory (default 5000). Beyond this, the least recently heard are written to the log and reloaded if heard again, which keeps memory flat during floods of spoofed addresses. |
 | `--stale SECONDS` | `live` only: dim devices not heard from for this long (default 30). |
 | `--sort rssi\|first\|last\|name\|address` | `live` only: row order (default strongest signal first). |
 | `--no-art` | `scan` only: skip the ASCII art. |

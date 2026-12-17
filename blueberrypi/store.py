@@ -196,6 +196,12 @@ class SessionStore:
         ).fetchall()
         return [record_from_row(row) for row in rows]
 
+    def load_device(self, session_id: int, address: str) -> Optional[DeviceRecord]:
+        row = self._conn.execute(
+            "SELECT * FROM devices WHERE session_id = ? AND address = ?", (session_id, address.upper())
+        ).fetchone()
+        return record_from_row(row) if row else None
+
     def load_sightings(self, session_id: int, address: Optional[str] = None) -> List[Tuple[str, float, Optional[int]]]:
         """Return (address, timestamp, rssi) tuples in time order."""
         if address is None:

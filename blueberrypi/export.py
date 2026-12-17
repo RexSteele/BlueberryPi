@@ -61,13 +61,20 @@ def device_dict(record: DeviceRecord, oui: Optional[OuiTable] = None) -> Dict[st
     }
 
 
+# Text starting with one of these is run as a formula by Excel / LibreOffice / Sheets.
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
 def _csv_cell(value: Any) -> Any:
     if value is None:
         return ""
     if isinstance(value, list):
-        return ";".join(value)
-    if isinstance(value, dict):
-        return ";".join(f"{k}={v}" for k, v in value.items())
+        value = ";".join(value)
+    elif isinstance(value, dict):
+        value = ";".join(f"{k}={v}" for k, v in value.items())
+    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
+        # Device names are attacker-controlled: '=HYPERLINK(...)' must stay text (OWASP CSV injection).
+        return "'" + value
     return value
 
 

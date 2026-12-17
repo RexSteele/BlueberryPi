@@ -17,14 +17,27 @@ from blueberrypi import __version__, art, export, identify, scanner
 from blueberrypi.live import SORT_KEYS, device_table, format_age, live_view
 from blueberrypi.models import DeviceRecord
 from blueberrypi.scanner import ScannerError
-from blueberrypi.session import ScanFn, ScanSession, run as run_session
+from blueberrypi.session import DEFAULT_MAX_DEVICES, ScanFn, ScanSession, run as run_session
 from blueberrypi.sanitize import safe_text
+from blueberrypi.store import SessionStore, default_db_path
 
 
 def _error(console: Console, message: str) -> None:
     """Print an error. The message is plain text (never markup): it may hold paths or device data."""
     console.print(Text.assemble(("Error: ", "bold red"), safe_text(message)))
-from blueberrypi.store import SessionStore, default_db_path
+
+
+SCAN_SUMMARY_ROWS = 100  # strongest devices shown after `scan`; everything is in the log/export
+
+
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a whole number")
+    if number <= 0:
+        raise argparse.ArgumentTypeError("must be greater than 0")
+    return number
 
 
 def _positive_float(value: str) -> float:
@@ -55,6 +68,9 @@ def build_parser() -> argparse.ArgumentParser:
     scan_opts.add_argument("--no-log", action="store_true", help="Do not write this session to the log")
     scan_opts.add_argument("--sighting-interval", type=_positive_float, default=1.0, metavar="SECONDS",
                            help="Log at most one signal-strength sample per device per interval (default: 1)")
+    scan_opts.add_argument("--max-devices", type=_positive_int, default=DEFAULT_MAX_DEVICES, metavar="N",
+                           help="Devices kept in memory; the least recently heard are moved to the log beyond "
+                                "this (default: %(default)s)")
 
     live = sub.add_parser("live", parents=[scan_opts], help="Live view of devices in range (logs by default)")
     live.add_argument("-t", "--time", type=_positive_float, default=None, metavar="SECONDS",
@@ -91,7 +107,7 @@ def _record_session(
     if not args.no_log:
         store = SessionStore(args.db)
         session_id = store.start_session(time.time(), args.adapter, args.command)
-    session = ScanSession(store, session_id, args.sighting_interval, on_new_device)
+    session = ScanSession(store, session_id, args.sighting_interval, on_new_device, max_devices=args.max_devices)
     on_tick = make_tick(session) if make_tick else None
 
     error = None
@@ -114,7 +130,7 @@ def _report_end(console: Console, args: argparse.Namespace, session: ScanSession
     if error is not None:
         _error(console, str(error))
         console.print("Is Bluetooth switched on, and does this user have access to it?")
-    console.print(f"{len(session.devices)} devices found.")
+    console.print(f"{session.unique_devices} devices found.")
     if session_id is not None:
         console.print(safe_text(f"Logged as session {session_id} in {args.db} "
                                 f"(export with: blueberrypi export --session {session_id})"))
@@ -129,7 +145,8 @@ def cmd_live(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int
         def make_tick(session: ScanSession) -> Callable[[], None]:
             def tick() -> None:
                 view = live_view(session.devices.values(), time.time(), time.monotonic() - started,
-                                 args.stale, args.sort, logging_to=logging_to, width=console.width)
+                                 args.stale, args.sort, logging_to=logging_to, width=console.width,
+                                 height=console.height, seen=session.unique_devices)
                 live.update(view, refresh=True)
             return tick
 
@@ -155,7 +172,7 @@ def cmd_scan(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int
     session, session_id, error = _record_session(args, scan_fn, on_new_device=on_new)
     if session.devices:
         console.print(device_table(session.devices.values(), time.time(), stale_after=float("inf"),
-                                   width=console.width))
+                                   width=console.width, max_rows=SCAN_SUMMARY_ROWS))
     return _report_end(console, args, session, session_id, error)
 
 

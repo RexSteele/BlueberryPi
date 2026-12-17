@@ -205,9 +205,14 @@ class SessionStore:
         return [row["id"] for row in rows]
 
     def compact(self) -> None:
-        """Rewrite the file so deleted rows (device addresses) don't linger in free pages."""
+        """Rewrite the file so deleted rows (device addresses) don't linger in free pages.
+
+        In WAL mode, old copies of pages can also sit in the -wal file until a checkpoint,
+        so the log is checkpointed into the main file and truncated afterwards.
+        """
         self._conn.commit()
         self._conn.execute("VACUUM")
+        self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     def list_sessions(self) -> List[Dict[str, Any]]:
         rows = self._conn.execute(

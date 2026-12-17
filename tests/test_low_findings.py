@@ -118,6 +118,18 @@ def test_deleted_names_do_not_linger_in_file(tmp_path):
     assert b"Secret phone 1" in data
 
 
+def test_deleted_names_do_not_linger_in_wal_while_open(tmp_path):
+    db = tmp_path / "log.db"
+    make_db(db, [1, 1])
+    with SessionStore(str(db)) as store:            # held open, so the WAL isn't removed on close
+        store.delete_sessions([1])
+        store.compact()
+        wal = tmp_path / "log.db-wal"
+        leftovers = (wal.read_bytes() if wal.exists() else b"") + db.read_bytes()
+        assert b"Secret phone 0" not in leftovers
+        assert b"Secret phone 1" in leftovers
+
+
 def test_delete_options_are_exclusive(tmp_path):
     with pytest.raises(SystemExit):
         cli.main(["sessions", "--delete", "1", "--older-than", "3"])

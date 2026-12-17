@@ -1,0 +1,11 @@
+# Test fixture in the format of the Bluetooth SIG GATT service UUID list.
+uuids:
+ - uuid: 0x1800
+   name: GAP
+   id: org.bluetooth.service.gap
+ - uuid: 0x180A
+   name: Device Information
+   id: org.bluetooth.service.device_information
+ - uuid: 0x180F
+   name: Battery
+   id: org.bluetooth.service.battery_service

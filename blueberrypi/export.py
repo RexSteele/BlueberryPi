@@ -16,6 +16,8 @@ CSV_COLUMNS = [
     "device_class", "appearance", "icon", "first_seen", "last_seen", "seen_count",
     "rssi_last", "rssi_min", "rssi_avg", "rssi_max", "tx_power", "paired", "connected",
     "service_uuids", "manufacturer_data", "service_data",
+    # decoded with the Bluetooth SIG tables (phase 2); appended so existing columns keep their order
+    "class_of_device", "device_services", "appearance_name", "services", "companies",
 ]
 
 Sighting = Tuple[str, float, Optional[int]]
@@ -35,6 +37,7 @@ def _hex_or_none(value: Optional[int], width: int) -> Optional[str]:
 def device_dict(record: DeviceRecord, oui: Optional[OuiTable] = None) -> Dict[str, Any]:
     """A JSON-friendly description of a device record."""
     avg = record.rssi_avg
+    cod = identify.class_of_device(record)
     return {
         "address": record.address,
         "name": record.name,
@@ -58,6 +61,11 @@ def device_dict(record: DeviceRecord, oui: Optional[OuiTable] = None) -> Dict[st
         "service_uuids": record.sorted_uuids(),
         "manufacturer_data": {f"0x{k:04X}": v.hex() for k, v in sorted(record.manufacturer_data.items())},
         "service_data": {k: v.hex() for k, v in sorted(record.service_data.items())},
+        "class_of_device": cod.description if cod else None,
+        "device_services": list(cod.services) if cod else [],
+        "appearance_name": identify.appearance(record),
+        "services": identify.service_names(record),
+        "companies": [identify.company_name(cid) for cid in sorted(record.manufacturer_data)],
     }
 
 

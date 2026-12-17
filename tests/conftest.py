@@ -3,15 +3,39 @@ from __future__ import annotations
 
 import asyncio
 import io
+import os
 from types import SimpleNamespace
 from typing import Any, Callable, List, Optional
 
 import pytest
 from rich.console import Console
 
+from blueberrypi import assigned, oui, tables
 from blueberrypi.models import Observation
 
 T0 = 1_700_000_000.0  # fixed base timestamp
+SIG_SOURCES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "sig_sources")
+
+
+@pytest.fixture(scope="session")
+def fixture_tables_dir(tmp_path_factory) -> str:
+    """Tables built from the small fixture lists, by the same code as `update-tables`."""
+    directory = str(tmp_path_factory.mktemp("tables"))
+    tables.write_tables(SIG_SOURCES, directory)
+    # Keep the OUI lookups on the copy bundled with the package, which the tests expect.
+    os.remove(os.path.join(directory, tables.OUI_TABLE_FILE))
+    return directory
+
+
+@pytest.fixture(autouse=True)
+def use_fixture_tables(fixture_tables_dir, monkeypatch):
+    """Every test sees the fixture tables, never the real ones installed on this machine."""
+    monkeypatch.setenv("BLUEBERRYPI_TABLES", fixture_tables_dir)
+    assigned.reset_default()
+    oui.reset_default()
+    yield
+    assigned.reset_default()
+    oui.reset_default()
 
 
 def make_obs(address: str = "AA:BB:CC:DD:EE:01", ts: float = T0, **kwargs: Any) -> Observation:

@@ -48,7 +48,7 @@ def test_unconfirmed_oui_is_marked():
 
 def test_company_id_preferred_over_unconfirmed_oui():
     rec = record(address="4C:57:67:00:00:01", manufacturer_data={0x004C: b""})
-    assert identify.manufacturer(rec, OUI) == "Company 0x004C"
+    assert identify.manufacturer(rec, OUI) == "Apple, Inc."
 
 
 def test_public_address_on_linux_still_uses_oui():

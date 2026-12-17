@@ -1,0 +1,103 @@
+# Test fixture in the format of the Bluetooth SIG Class of Device list (a subset).
+cod_services:
+ - bit: 13
+   name: Limited Discoverable Mode
+ - bit: 14
+   name: LE audio
+ - bit: 15
+   name: Reserved for Future Use
+ - bit: 16
+   name: Positioning
+ - bit: 17
+   name: "Networking (LAN, ...)"
+ - bit: 18
+   name: "Rendering (Printing, Speakers, ...)"
+ - bit: 19
+   name: "Capturing (Scanner, Microphone, ...)"
+ - bit: 20
+   name: Object Transfer
+ - bit: 21
+   name: "Audio (Speaker, Microphone, ...)"
+ - bit: 22
+   name: Telephony
+ - bit: 23
+   name: Information
+cod_device_class:
+ - major: 0
+   name: Miscellaneous
+ - major: 1
+   name: "Computer (desktop, notebook, ...)"
+   minor:
+    - value: 0
+      name: Uncategorized (code for device not assigned)
+    - value: 1
+      name: Desktop Workstation
+    - value: 3
+      name: Laptop
+ - major: 2
+   name: "Phone (cellular, cordless, ...)"
+   minor:
+    - value: 0
+      name: Uncategorized (code for device not assigned)
+    - value: 3
+      name: Smartphone
+ - major: 3
+   name: LAN/Network Access Point
+   subsplit: 3
+   minor:
+    - value: 0
+      name: Fully available
+   subminor:
+    - value: 0
+      name: Uncategorized (use this value if no others apply)
+ - major: 4
+   name: "Audio/Video (headset, speaker, ...)"
+   minor:
+    - value: 0
+      name: Uncategorized (code not assigned)
+    - value: 1
+      name: Wearable Headset Device
+    - value: 6
+      name: Headphones
+ - major: 5
+   name: "Peripheral (mouse, joystick, keyboard, ...)"
+   subsplit: 2
+   minor:
+    - value: 0
+      name: Uncategorized (code not assigned)
+    - value: 1
+      name: Keyboard
+    - value: 2
+      name: Pointing Device
+    - value: 3
+      name: Combo Keyboard/Pointing Device
+   subminor:
+    - value: 0
+      name: Uncategorized
+    - value: 1
+      name: Joystick
+    - value: 2
+      name: Gamepad
+ - major: 6
+   name: "Imaging (printing, scanner, camera, display, ...)"
+   minor_bits:
+    - value: 4
+      name: Display
+    - value: 5
+      name: Camera
+    - value: 6
+      name: Scanner
+    - value: 7
+      name: Printer
+ - major: 7
+   name: Wearable
+   minor:
+    - value: 1
+      name: Wristwatch
+ - major: 9
+   name: Health
+   minor:
+    - value: 3
+      name: Weighing Scale
+ - major: 31
+   name: "Uncategorized (device code not specified)\n"

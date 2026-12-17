@@ -1,0 +1,13 @@
+# Test fixture in the format of the Bluetooth SIG service class (classic profile) list.
+uuids:
+ - uuid: 0x1101
+   name: SerialPort
+   id: org.bluetooth.service_class.serial_port
+ - uuid: 0x110B
+   name: Audio Sink
+ - uuid: 0x110E
+   name: A/V Remote Control
+ - uuid: 0x111E
+   name: Hands-Free
+ - uuid: 0x1124
+   name: HID

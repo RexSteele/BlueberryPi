@@ -1,0 +1,6 @@
+# Test fixture in the format of the Bluetooth SIG member UUID list.
+uuids:
+ - uuid: 0xFE2C
+   name: Google LLC
+ - uuid: 0xFD5A
+   name: Samsung Electronics Co., Ltd.

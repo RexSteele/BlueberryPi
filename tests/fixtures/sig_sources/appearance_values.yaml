@@ -1,0 +1,27 @@
+# Test fixture in the format of the Bluetooth SIG appearance values list.
+appearance_values:
+ - category: 0x000
+   name: Unknown
+ - category: 0x001
+   name: Phone
+ - category: 0x003
+   name: Watch
+   subcategory:
+    - value: 0x01
+      name: Sports Watch
+    - value: 0x02
+      name: Smartwatch
+ - category: 0x008
+   name: Tag
+ - category: 0x00F
+   name: Human Interface Device
+   subcategory:
+    - value: 0x01
+      name: Keyboard
+    - value: 0x02
+      name: Mouse
+ - category: 0x025
+   name: Wearable Audio Device
+   subcategory:
+    - value: 0x01
+      name: Earbud

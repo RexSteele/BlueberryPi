@@ -288,16 +288,6 @@ def _delete_sessions(args: argparse.Namespace, console: Console, store: SessionS
     return 1 if missing and not deleted else 0
 
 
-def _positive_int(value: str) -> int:
-    try:
-        number = int(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"{value!r} is not a whole number")
-    if number <= 0:
-        raise argparse.ArgumentTypeError("must be greater than 0")
-    return number
-
-
 def cmd_export(args: argparse.Namespace, console: Console) -> int:
     store = _open_existing_store(console, args.db)
     if store is None:

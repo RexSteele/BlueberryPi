@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import sqlite3
 import sys
 import time
 from typing import Callable, List, Optional, Tuple
@@ -14,6 +15,7 @@ from rich.table import Table
 from rich.text import Text
 
 from blueberrypi import __version__, art, export, identify, scanner
+from blueberrypi.clock import ClockWatch, implausible_clock_warning
 from blueberrypi.live import SORT_KEYS, device_table, format_age, live_view
 from blueberrypi.models import DeviceRecord
 from blueberrypi.scanner import ScannerError
@@ -101,12 +103,21 @@ def _record_session(
     on_new_device: Optional[Callable[[DeviceRecord], None]] = None,
     make_tick: Optional[Callable[[ScanSession], Callable[[], None]]] = None,
 ) -> Tuple[ScanSession, Optional[int], Optional[ScannerError]]:
-    """Run a scan, logging to the store unless --no-log. Returns (session, session id, error)."""
+    """Run a scan, logging to the store unless --no-log. Returns (session, session id, error).
+
+    Raises :class:`LogOpenError` if the log can't be opened, before any scanning starts.
+    """
     store = None
     session_id = None
     if not args.no_log:
-        store = SessionStore(args.db)
-        session_id = store.start_session(time.time(), args.adapter, args.command)
+        try:
+            store = SessionStore(args.db)
+            session_id = store.start_session(time.time(), args.adapter, args.command)
+        except (sqlite3.Error, OSError) as exc:
+            if store is not None:
+                _close_quietly(store)
+            raise LogOpenError(f"can't open the log {args.db}: {exc}. "
+                               "Use --db to pick another file, or --no-log.") from exc
     session = ScanSession(store, session_id, args.sighting_interval, on_new_device, max_devices=args.max_devices)
     on_tick = make_tick(session) if make_tick else None
 
@@ -120,16 +131,56 @@ def _record_session(
     finally:
         session.flush()
         if store is not None:
-            store.end_session(session_id, time.time())
-            store.close()
+            try:
+                store.end_session(session_id, time.time())
+            except sqlite3.Error as exc:
+                session.store_failures += 1
+                session.last_store_error = str(exc)
+            _close_quietly(store)
     return session, session_id, error
 
 
+class LogOpenError(Exception):
+    """The session log could not be opened or written at startup."""
+
+
+def _close_quietly(store: SessionStore) -> None:
+    try:
+        store.close()
+    except sqlite3.Error:
+        pass
+
+
+def _warn(console: Console, message: str) -> None:
+    """Print a warning as plain text: it may hold paths or database error messages."""
+    console.print(Text.assemble(("Warning: ", "bold yellow"), safe_text(message)))
+
+
+def _session_warnings(session: Optional[ScanSession], clock_watch: Optional[ClockWatch]) -> List[str]:
+    """Problems worth showing in the live view and after a scan."""
+    warnings = []
+    if session is not None and session.last_store_error:
+        warnings.append(f"Writing the log is failing ({session.last_store_error}); "
+                        "data is kept in memory and retried.")
+    if session is not None and session.dropped_sightings:
+        warnings.append(f"{session.dropped_sightings} signal samples were dropped while the log was unavailable.")
+    if session is not None and session.dropped_devices:
+        warnings.append(f"{session.dropped_devices} device records were dropped while the log was unavailable.")
+    jump = clock_watch.warning() if clock_watch is not None else None
+    if jump:
+        warnings.append(jump)
+    return warnings
+
+
 def _report_end(console: Console, args: argparse.Namespace, session: ScanSession, session_id: Optional[int],
-                error: Optional[ScannerError]) -> int:
+                error: Optional[ScannerError], clock_watch: Optional[ClockWatch] = None) -> int:
     if error is not None:
         _error(console, str(error))
         console.print("Is Bluetooth switched on, and does this user have access to it?")
+    for warning in _session_warnings(session, clock_watch):
+        _warn(console, warning)
+    if session.store_failures and not session.last_store_error:
+        _warn(console, f"{session.store_failures} log write(s) failed during the session but were retried successfully.")
     console.print(f"{session.unique_devices} devices found.")
     if session_id is not None:
         console.print(safe_text(f"Logged as session {session_id} in {args.db} "
@@ -140,13 +191,16 @@ def _report_end(console: Console, args: argparse.Namespace, session: ScanSession
 def cmd_live(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int:
     started = time.monotonic()
     logging_to = None if args.no_log else args.db
+    clock_warning = implausible_clock_warning()
+    clock_watch = ClockWatch()
 
     with Live(console=console, auto_refresh=False) as live:
         def make_tick(session: ScanSession) -> Callable[[], None]:
             def tick() -> None:
+                warnings = ([clock_warning] if clock_warning else []) + _session_warnings(session, clock_watch)
                 view = live_view(session.devices.values(), time.time(), time.monotonic() - started,
                                  args.stale, args.sort, logging_to=logging_to, width=console.width,
-                                 height=console.height, seen=session.unique_devices)
+                                 height=console.height, seen=session.unique_devices, warnings=warnings)
                 live.update(view, refresh=True)
             return tick
 
@@ -154,7 +208,9 @@ def cmd_live(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int
 
     if not console.is_terminal:
         console.line()  # Live leaves the cursor at the end of the last row when output is redirected
-    return _report_end(console, args, session, session_id, error)
+    if clock_warning:
+        _warn(console, clock_warning)
+    return _report_end(console, args, session, session_id, error, clock_watch)
 
 
 def cmd_scan(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int:
@@ -162,6 +218,10 @@ def cmd_scan(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int
         text = art.random_art()
         if text:
             console.print(text, markup=False, highlight=False)
+    clock_warning = implausible_clock_warning()
+    if clock_warning:
+        _warn(console, clock_warning)
+    clock_watch = ClockWatch()
     console.print(f"Scanning for {args.time:g} seconds (CTRL+C to stop early)...")
 
     def on_new(record: DeviceRecord) -> None:
@@ -173,7 +233,7 @@ def cmd_scan(args: argparse.Namespace, console: Console, scan_fn: ScanFn) -> int
     if session.devices:
         console.print(device_table(session.devices.values(), time.time(), stale_after=float("inf"),
                                    width=console.width, max_rows=SCAN_SUMMARY_ROWS))
-    return _report_end(console, args, session, session_id, error)
+    return _report_end(console, args, session, session_id, error, clock_watch)
 
 
 def _open_existing_store(console: Console, path: str) -> Optional[SessionStore]:
@@ -239,10 +299,14 @@ def main(argv: Optional[List[str]] = None, console: Optional[Console] = None,
     args = build_parser().parse_args(argv)
     # Status messages go to stderr so `export` output on stdout can be piped cleanly.
     console = console or Console(stderr=args.command == "export")
-    if args.command == "live":
-        return cmd_live(args, console, scan_fn)
-    if args.command == "scan":
-        return cmd_scan(args, console, scan_fn)
+    try:
+        if args.command == "live":
+            return cmd_live(args, console, scan_fn)
+        if args.command == "scan":
+            return cmd_scan(args, console, scan_fn)
+    except LogOpenError as exc:
+        _error(console, str(exc))
+        return 1
     if args.command == "sessions":
         return cmd_sessions(args, console)
     if args.command == "export":

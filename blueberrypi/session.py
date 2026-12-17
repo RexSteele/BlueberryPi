@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
-from collections import OrderedDict
-from typing import Awaitable, Callable, Dict, Optional, Set
+from collections import OrderedDict, deque
+from typing import Awaitable, Callable, Deque, Dict, Optional, Set, Tuple
 
 from blueberrypi import scanner
 from blueberrypi.models import DeviceRecord, Observation
@@ -14,6 +15,9 @@ ScanFn = Callable[..., Awaitable[None]]
 
 
 DEFAULT_MAX_DEVICES = 5000
+# Evicted records waiting for the next flush (every 2 s normally). Only reached during a
+# long database outage under a flood; records past it are dropped and counted.
+DEFAULT_MAX_EVICTED_PENDING = 10_000
 
 
 class ScanSession:
@@ -36,6 +40,8 @@ class ScanSession:
         sighting_interval: float = 1.0,
         on_new_device: Optional[Callable[[DeviceRecord], None]] = None,
         max_devices: Optional[int] = DEFAULT_MAX_DEVICES,
+        max_pending_sightings: int = 50_000,
+        max_evicted_pending: int = DEFAULT_MAX_EVICTED_PENDING,
     ):
         if (store is None) != (session_id is None):
             raise ValueError("store and session_id must be given together")
@@ -53,6 +59,16 @@ class ScanSession:
         self.evicted_count = 0
         self._last_logged: Dict[str, float] = {}
         self._dirty: Set[str] = set()
+        # Sightings waiting for the next flush; bounded so a long database outage can't eat memory.
+        self._pending_sightings: Deque[Tuple[str, float, int]] = deque(maxlen=max_pending_sightings)
+        self.dropped_sightings = 0
+        # Evicted records not yet written; flushed with everything else (never from the callback).
+        # Bounded so a flood during a database outage can't grow memory without limit.
+        self._evicted_pending: "OrderedDict[str, DeviceRecord]" = OrderedDict()
+        self.max_evicted_pending = max_evicted_pending
+        self.dropped_devices = 0
+        self.store_failures = 0
+        self.last_store_error: Optional[str] = None
 
     def handle(self, obs: Observation) -> bool:
         """Record an observation. Returns True if it was the first sighting of the device."""
@@ -77,7 +93,10 @@ class ScanSession:
         if self.store is not None and obs.rssi is not None:
             last = self._last_logged.get(address)
             if last is None or obs.timestamp - last >= self.sighting_interval:
-                self.store.add_sighting(self.session_id, address, obs.timestamp, obs.rssi)
+                # Buffered: the database is only touched in flush(), never in the Bluetooth callback.
+                if len(self._pending_sightings) == self._pending_sightings.maxlen:
+                    self.dropped_sightings += 1
+                self._pending_sightings.append((address, obs.timestamp, obs.rssi))
                 self._last_logged[address] = obs.timestamp
 
         if is_new:
@@ -87,10 +106,18 @@ class ScanSession:
         return is_new
 
     def _reload(self, address: str) -> Optional[DeviceRecord]:
-        """Fetch a previously evicted device's record from the store, if any."""
+        """Get back a previously evicted device's record: from the unwritten buffer, else the store."""
         if self.store is None or not self.evicted_count:
             return None
-        return self.store.load_device(self.session_id, address)
+        record = self._evicted_pending.pop(address, None)
+        if record is not None:
+            return record
+        try:
+            # A read; in WAL mode it isn't blocked by other writers.
+            return self.store.load_device(self.session_id, address)
+        except sqlite3.Error as exc:
+            self._store_failed(exc)
+            return None
 
     def _evict_overflow(self) -> None:
         if self.max_devices is None:
@@ -98,20 +125,50 @@ class ScanSession:
         while len(self.devices) > self.max_devices:
             address, record = self.devices.popitem(last=False)
             if self.store is not None and address in self._dirty:
-                self.store.upsert_device(self.session_id, record)
+                self._evicted_pending[address] = record
+                if len(self._evicted_pending) > self.max_evicted_pending:
+                    self._evicted_pending.popitem(last=False)
+                    self.dropped_devices += 1
             self._dirty.discard(address)
             self._last_logged.pop(address, None)
             self.evicted_count += 1
 
-    def flush(self) -> None:
-        """Write changed device records to the store and commit."""
+    def _store_failed(self, exc: sqlite3.Error) -> None:
+        self.store_failures += 1
+        self.last_store_error = str(exc) or type(exc).__name__
+
+    def flush(self) -> bool:
+        """Write buffered sightings and changed device records to the store, in one transaction.
+
+        Database errors (locked by another process, disk full, read-only file...) never
+        propagate: the transaction is rolled back, the data stays buffered for the next
+        flush, and the error is kept in ``last_store_error``. Returns True on success.
+        """
         if self.store is None:
             self._dirty.clear()
-            return
-        for address in sorted(self._dirty):
-            self.store.upsert_device(self.session_id, self.devices[address])
+            return True
+        try:
+            if self._pending_sightings:
+                self.store.add_sightings(self.session_id, self._pending_sightings)
+            for record in self._evicted_pending.values():
+                self.store.upsert_device(self.session_id, record)
+            for address in sorted(self._dirty):
+                record = self.devices.get(address)
+                if record is not None:
+                    self.store.upsert_device(self.session_id, record)
+            self.store.commit()
+        except sqlite3.Error as exc:
+            self._store_failed(exc)
+            try:
+                self.store.rollback()
+            except sqlite3.Error:
+                pass
+            return False
+        self._pending_sightings.clear()
+        self._evicted_pending.clear()
         self._dirty.clear()
-        self.store.commit()
+        self.last_store_error = None
+        return True
 
 
 async def run(

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import heapq
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from rich import box
 from rich.console import Group
@@ -133,8 +133,9 @@ def live_view(
     width: Optional[int] = None,
     height: Optional[int] = None,
     seen: Optional[int] = None,
+    warnings: Sequence[str] = (),
 ) -> Group:
-    """The full live screen: a status line above the device table.
+    """The full live screen: a status line, any warnings, then the device table.
 
     ``height`` (the terminal height) limits the table to the rows that fit on screen.
     ``seen`` overrides the "seen" count (e.g. to include devices evicted from memory).
@@ -147,5 +148,7 @@ def live_view(
         f"  |  logging to {clean(logging_to)}" if logging_to else "  |  not logging",
         "  |  CTRL+C to stop",
     )
-    max_rows = None if height is None else max(1, height - LIVE_CHROME_LINES)
-    return Group(status, device_table(records, now, stale_after, sort, oui, width=width, max_rows=max_rows))
+    warning_lines = [Text.assemble(("Warning: ", "bold yellow"), safe_text(w)) for w in warnings]
+    max_rows = None if height is None else max(1, height - LIVE_CHROME_LINES - len(warning_lines))
+    return Group(status, *warning_lines,
+                 device_table(records, now, stale_after, sort, oui, width=width, max_rows=max_rows))

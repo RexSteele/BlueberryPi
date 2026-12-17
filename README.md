@@ -86,6 +86,14 @@ Sessions are stored in SQLite at `~/.local/share/blueberrypi/blueberrypi.db`. Ov
 - `devices`: one row per device per session, with everything learned about it
 - `sightings`: timestamped signal-strength samples for plotting a device's movement over time
 
+The log uses SQLite's WAL mode, which is faster and gentler on SD cards, so you'll see `-wal` and `-shm` files next
+to it while it's in use. If writing fails (disk full, file locked by another program), the scan keeps going, data is
+kept in memory and retried, and a warning is shown.
+
+Timestamps come from the system clock. A Raspberry Pi has no battery-backed clock, so BlueberryPi warns if the
+clock is obviously wrong at startup, or if it jumps during a session (for example when network time syncs after
+boot).
+
 `export` writes one CSV row per device, or a JSON document. Add `--sightings` to include the signal-strength
 history in JSON.
 

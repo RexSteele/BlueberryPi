@@ -130,6 +130,22 @@ class DeviceRecord:
         return self.address_type == "random" or _is_locally_administered(self.address)
 
     @property
+    def address_type_unknown_maybe_random(self) -> bool:
+        """True when the OS didn't say whether an LE address is public or random, and its
+        top two bits match a random address (01 = resolvable private, 11 = static random).
+
+        BlueZ reports the address type; Windows and macOS don't. Without it, a random
+        address can't be told apart from a public one, so an OUI match may be pure chance.
+        """
+        if self.address_type is not None or self.device_class is not None:
+            return False
+        try:
+            top_bits = int(self.address.split(":")[0], 16) >> 6
+        except (ValueError, IndexError):
+            return False
+        return top_bits in (0b01, 0b11)
+
+    @property
     def transport(self) -> str:
         """Best guess of how the device was heard: classic (BR/EDR), LE, or both."""
         classic = self.device_class is not None

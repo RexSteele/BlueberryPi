@@ -1,47 +1,62 @@
-import scanBlueberry as scanB
-import time
+import contextlib
+import csv
 import datetime
+import os
 
-#Formatted printing for services.
+from manufacturer import getMan
+
+CSV_HEADER = ["MAC Address", "Device Name", "Manufacturer", "Service Classes", "Service Name", "Profiles",
+              "Description", "Provider", "Service ID", "Protocol", "Port", "Scan Time"]
+
+
+def _val(match, key):
+    """Return a service field as text, using "None" for missing values."""
+    value = match.get(key)
+    return "None" if value is None else str(value)
+
+
+def _now():
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
 def printServices(services):
-    if(len(services) == 0):
+    """Formatted printing for services."""
+    if not services:
         print("No results")
-    else:
-        host = "Host"
-        name = "Name"
-        manuf = scanB.getMan(host)
-        description = "Description"
-        provider = "Provider"
-        protocol = "Protocol"
-        port = "Port"
-        service_classes = "Service Classes"
-        profiles = "Profiles"
-        print(f"|{host:^20}|{name:^30}|{manuf:^20}|{description:^20}|{provider:^20}|{protocol:^20}|{port:^20}")
-        for match in services:
-            host = "None" if match["host"] is None else match["host"]
-            name = "None" if match["name"] is None else match["name"]
-            manuf = scanB.getMan(host)
-            description = "None" if match["description"] is None else match["description"]
-            provider = "None" if match["provider"] is None else match["provider"]
-            protocol = "None" if match["protocol"] is None else match["protocol"]
-            port = "None" if match["port"] is None else match["port"]
-            print(f"|{host:^20}|{name:^30}|{manuf:^20}|{description:^20}|{provider:^20}|{protocol:^20}|{port:^20}")
+        return
 
-# Writes results to csv
-def writeCSV(host, name, manuf, services, file):
+    print(f"|{'Host':^20}|{'Name':^30}|{'Manufacturer':^30}|{'Description':^20}"
+          f"|{'Provider':^20}|{'Protocol':^10}|{'Port':^6}|")
     for match in services:
-        serviceClass = "None" if match["service-classes"] is None else match["service-classes"]
-        profiles = "None" if match["profiles"] is None else match["profiles"]
-        servicesName = "None" if match["name"] is None else match["name"]
-        description = "None" if match["description"] is None else match["description"]
-        provider = "None" if match["provider"] is None else match["provider"]
-        serviceID = "None" if match["service-id"] is None else match["service-id"]
-        protocol = "None" if match["protocol"] is None else match["protocol"]
-        port = "None" if match["port"] is None else match["port"]
-        scanTime = datetime.datetime.fromtimestamp(time.time()).strftime("%Y-%m-%d %H:%M:%S")
-        file.writerow(
-            [host, name, manuf, serviceClass, servicesName, profiles, description, provider, serviceID, protocol, port, scanTime])
+        host = _val(match, "host")
+        print(f"|{host:^20}|{_val(match, 'name'):^30}|{getMan(host):^30}|{_val(match, 'description'):^20}"
+              f"|{_val(match, 'provider'):^20}|{_val(match, 'protocol'):^10}|{_val(match, 'port'):^6}|")
 
-def writeNoServicesCSV(host, name, manuf, file):
-    file.writerow(
-        [host, name, manuf, None, None, None, None, None, None, None, None, scanTime])
+
+@contextlib.contextmanager
+def openCSV(csvlocation):
+    """Open csvlocation for appending, writing a header row if the file is new or empty.
+
+    Yields (file, csv.writer).
+    """
+    needs_header = not os.path.exists(csvlocation) or os.path.getsize(csvlocation) == 0
+    with open(csvlocation, 'a', newline='', encoding='utf-8') as f:
+        writer = csv.writer(f)
+        if needs_header:
+            writer.writerow(CSV_HEADER)
+        yield f, writer
+
+
+def writeCSV(host, name, manuf, services, writer):
+    """Write one row per service found on a device."""
+    scanTime = _now()
+    for match in services:
+        writer.writerow([host, name, manuf,
+                         _val(match, "service-classes"), _val(match, "name"), _val(match, "profiles"),
+                         _val(match, "description"), _val(match, "provider"), _val(match, "service-id"),
+                         _val(match, "protocol"), _val(match, "port"), scanTime])
+
+
+def writeNoServicesCSV(host, name, manuf, writer):
+    """Write a basic row for a device whose services could not be scanned."""
+    writer.writerow([host, name, manuf] + [None] * 8 + [_now()])

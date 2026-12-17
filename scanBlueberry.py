@@ -1,170 +1,114 @@
-import bluetooth  # pip install pybluez
-import pandas as pd
-import printBlueberry as printB
-import csv
-import prettytable
-import signal
+import math
 import time
-import datetime
-import select
 
-#standard all scan, no writing to CSV
+import bluetooth  # pip install pybluez
+import prettytable
+
+import printBlueberry as printB
+from manufacturer import getMan
+
+
 def scanAll(timeoutseconds=10):
-    nearby_devices = bluetooth.discover_devices(duration=timeoutseconds, lookup_names=True)
+    """Discover nearby devices. Returns a list of (address, name) tuples."""
+    return bluetooth.discover_devices(duration=timeoutseconds, lookup_names=True)
 
-    return nearby_devices
 
-
-# Scan all available Bluetooth connections for all available services
 def scanAllServices():
+    """Scan all reachable Bluetooth devices for all available services and print them."""
     results = bluetooth.find_service(name=None, uuid=None, address=None)
-
-    if len(results) == 0:
+    if not results:
         print("No devices found")
         return
-
     printB.printServices(results)
 
-# Scan services for singular macAddr
+
 def scanOneService(addr):
+    """Return the services of a single device, or None if none could be found."""
     results = bluetooth.find_service(name=None, uuid=None, address=addr)
-
-    if len(results) == 0:
+    if not results:
         print(f'Unable to find "{addr}" for scan of services')
-        return
-
+        return None
     return results
 
 
-# Scan services of all available bluetooth devices in range based on uuid value.
-def scanUUIDService(uuidVal):
-    service_matches = bluetooth.find_service(uuid=uuidVal, bdaddr=addr)
-
-    if len(service_matches == 0):
+def scanUUIDService(uuidVal, addr=None):
+    """Scan services matching a UUID, optionally limited to one device address."""
+    service_matches = bluetooth.find_service(uuid=uuidVal, address=addr)
+    if not service_matches:
         print(f'No services matching {uuidVal} found.')
     else:
         printB.printServices(service_matches)
 
 
-# Scan services of all available bluetooth devices in range based on name.
-def scanNameService(nameVal):
-    service_matches = bluetooth.find_service(name=nameVal, bdaddr=addr)
-
-    if len(service_matches == 0):
+def scanNameService(nameVal, addr=None):
+    """Scan services matching a service name, optionally limited to one device address."""
+    service_matches = bluetooth.find_service(name=nameVal, address=addr)
+    if not service_matches:
         print(f'No services matching {nameVal} found.')
     else:
         printB.printServices(service_matches)
 
 
-# Compare given macAddr with current IEEE assignments
-def getMan(macAddr):
-    tempAddr = macAddr.replace(':', '')
-    file = pd.read_csv("manufacturerOUI.csv")
-    df = file[['Assignment', 'Organization Name']]
+def _recordDevice(host, name, writer, table):
+    """Look up a device's manufacturer and services, print it and write it to the CSV."""
+    manuf = getMan(host)
+    print(f'FOUND: {host} - {name} - {manuf}')
+    table.add_row([host, name, manuf])
 
-    for index, data in df.iterrows():
-        if tempAddr.upper().startswith(data['Assignment']):
-            return data['Organization Name']
+    services = scanOneService(host)
+    if services:
+        printB.writeCSV(host, name, manuf, services, writer)
+    else:
+        print(f"Service scan of {host} was unsuccessful, only writing basic data.")
+        printB.writeNoServicesCSV(host, name, manuf, writer)
 
-# Standard continuous scan
+
+def _finish(count, csvlocation, table):
+    print('Finishing Scan')
+    print(f"{count} devices found")
+    print('Raw CSV is located: ', csvlocation)
+    print(table)
+
+
 def continuousScan(timeoutseconds=10, csvlocation="/tmp/Blueberry-DiscoveredDevices.csv"):
-    ''' File I/O'''
-    CSVfile = open(csvlocation, 'w+')
-    file = csv.writer(CSVfile)
-
-    ''' Init local var'''
-    table = prettytable.PrettyTable(["MAC Address", "Device Name"])
-
+    """Run a single discovery pass, then scan the services of every device found."""
+    table = prettytable.PrettyTable(["MAC Address", "Device Name", "Manufacturer"])
     print(f'Scan will automatically end in {timeoutseconds} seconds')
 
     results = scanAll(timeoutseconds)
+    with printB.openCSV(csvlocation) as (_, writer):
+        for host, name in results:
+            _recordDevice(host, name, writer, table)
 
-    """ Writes to CSV """
-    for resultAddr, resultName in results:
-        host = resultAddr
-        name = resultName
-        manuf = getMan(host)
-        print(f'FOUND: {host} - {name} - {manuf}')
-        services = scanOneService(host)
-
-        if services is not None:
-            table.add_row([host, name])
-            printB.writeCSV(host, name, manuf, services, file)
-        else:
-            table.add_row([host, name])
-            print(f"Service scan of {host} was unsuccesful, only writing basic data.")
-
-    print('Finishing Scan')
-    print(f"{len(results)} devices found")
-    print('Raw CSV is located: ', csvlocation)
-    CSVfile.close()
-    print(table)
-    exit(1)
-
-# Repeatedly scans for devices
-def asyncScan(timeoutseconds=10, csvlocation="/tmp/Blueberry-DiscoveredDevices.csv"):
-    try:
-        ''' File I/O'''
-        CSVfile = open(csvlocation, 'w+')
-        file = csv.writer(CSVfile)
-
-        ''' Init local vars'''
-        printed = []
-        table = prettytable.PrettyTable(["MAC Address", "Device Name"])
-
-        print(f'Scan will automatically end in {timeoutseconds} seconds')
-        print("Press CTRL+C (Keyboard Interrupt) to end scan early\n")
-        signal.signal(signal.SIGALRM, timeouthandler)  # raises a SIGALRM then calls function timeouthandler
-        signal.setitimer(signal.ITIMER_REAL, timeoutseconds)  # second param is timer in seconds
-
-        while True:
-            print("Iteration - Should be scanning for new BT devices - Delete this before turning it in")
-            results = bluetooth.find_service(name=None, uuid=None, address=None)
-
-            """ Writes to CSV """
-            for i in results:
-                host = i['host']
-                name = i['name']
-                manuf = getMan(host)
-                serviceClass = i["service-classes"]
-                profiles = i["profiles"]
-                description = i['description']
-                provider = i['provider']
-                serviceID = i['service-id']
-                protocol = i['protocol']
-                port = i['port']
-                file.writerow(
-                    [host, name, manuf, serviceClass, profiles, description, provider, serviceID, protocol, port])
-
-            """ Prints newly found devices to console """
-            for i in results:
-                if i['host'] not in printed:
-                    host = i['host']
-                    name = i['name']
-                    table.add_row([host, name])
-                    print(f'Discovered:', host)
-                    printed.append(host)
+    _finish(len(results), csvlocation, table)
 
 
-    except KeyboardInterrupt:
-        print('\nUser Interrupt Detected')
-        print('Finishing Scan')
-        print(f"{len(printed)} devices found")
-        print('Raw CSV is located: ', csvlocation)
-        CSVfile.close()
-        print(table)
-        exit(1)
+def asyncScan(timeoutseconds=10, csvlocation="/tmp/Blueberry-DiscoveredDevices.csv", roundseconds=5):
+    """Repeatedly run short discovery passes until time runs out or CTRL+C is pressed.
 
-    except TimeoutError:
-        print('Time is up!')
-        print('Finishing Scan')
-        print(f"{len(printed)} devices found")
-        print('Raw CSV is located: ', csvlocation)
-        CSVfile.close()
-        print(table)
-        exit(1)
+    Each newly seen device is recorded once.
+    """
+    table = prettytable.PrettyTable(["MAC Address", "Device Name", "Manufacturer"])
+    seen = set()
+    deadline = time.monotonic() + timeoutseconds
 
+    print(f'Scan will automatically end in {timeoutseconds} seconds')
+    print("Press CTRL+C (Keyboard Interrupt) to end scan early\n")
 
-""" Used to send an TimeoutError exception to be caught by continousScan """
-def timeouthandler(signum, frame):
-    raise TimeoutError()
+    with printB.openCSV(csvlocation) as (_, writer):
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    print('Time is up!')
+                    break
+                duration = max(1, math.ceil(min(roundseconds, remaining)))
+                for host, name in scanAll(duration):
+                    if host in seen:
+                        continue
+                    seen.add(host)
+                    _recordDevice(host, name, writer, table)
+        except KeyboardInterrupt:
+            print('\nUser Interrupt Detected')
+
+    _finish(len(seen), csvlocation, table)
